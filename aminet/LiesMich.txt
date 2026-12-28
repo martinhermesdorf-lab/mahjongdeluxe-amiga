@@ -1,0 +1,65 @@
+Mahjong Deluxe 1.0
+==================
+
+Voraussetzungen
+  AmigaOS 3.x, ab 68030, 1 MB Chip RAM, 16 MB Fast RAM, Grafikkarte mit
+  Picasso96 oder CyberGraphX und ein Bildschirmmodus ab 15 Bit. Ohne
+  Grafikkarte läuft das Spiel auf einem AGA-Bildschirm mit 640 x 512 in 256
+  Farben, aber langsamer.
+
+Start
+  MahjongDeluxe doppelt anklicken. Die Schublade "assets" muss neben dem
+  Programm liegen bleiben. Spielstand und Logdatei landen in der Schublade des
+  Programms, sie darf also nicht schreibgeschützt sein.
+
+Spielregeln
+  Räume alle Steine paarweise ab. Zwei Steine passen zusammen, wenn sie
+  dasselbe Bild zeigen. Ein Stein ist frei, wenn kein anderer auf ihm liegt und
+  seine linke oder rechte Seite offen ist. Klicke erst einen freien Stein an,
+  dann den passenden zweiten.
+  Esc verlässt das Brett und speichert das Spiel. Mit Fortsetzen im Hauptmenü
+  geht es weiter, auch nach einem Neustart. Aufgehoben wird ein Spiel, und zwar
+  das zuletzt verlassene. Level wählen zeigt alle Ebenen, ein Haken steht an den
+  gelösten.
+  Entspannt läuft ohne Uhr. Auf Zeit zählt Punkte und merkt sich die Bestwerte.
+
+Tasten im Spiel
+  H  Tipp                      F  Vollbild oder Fenster
+  U  Zug zurücknehmen          M  Musik an oder aus
+  S  Mischen                   K  Soundeffekte an oder aus
+  B  nächster Hintergrund      Esc  zurück zum Menü
+
+Tasten im Menü
+  J  Musik an oder aus         M  Bildschirmmodus wählen
+  Strg+A wechselt zwischen Grafikkarte und AGA-Bildschirm, auch im Spiel.
+  Unter Optionen lässt sich die Sprache umschalten.
+  Unter Optionen zeigen kleine Bilder Steinset und Hintergrund. Ein Klick darauf
+  wechselt sie.
+
+Wenn etwas nicht klappt
+  Sieh in MahjongDeluxe.log in der Schublade des Programms nach.
+  Stimmt das Bild auf der Grafikkarte nicht, wechselt Strg+A auf den
+  AGA-Bildschirm. Ist gar nichts zu sehen, entferne im Icon des Programms die
+  Klammern um das Merkmal (AGA) oder gib in einer Shell MahjongDeluxe AGA ein.
+  Ganz von vorn beginnst du, indem du MahjongDeluxe0921.save,
+  MahjongDeluxe0921.bak und MahjongDeluxe.game löschst.
+
+Andere Icons
+  In der Schublade "Icons" liegen ein Satz im MagicWB-Stil und einer im Stil
+  der GlowIcons. Die MagicWB-Icons brauchen die MagicWB-Farben, die GlowIcons
+  AmigaOS 3.5 oder neuer. Zum Wechseln eine Shell in der Schublade des Spiels
+  öffnen und zum Beispiel eingeben:
+    Copy Icons/GlowIcons/#?.txt.info ""
+    Copy Icons/GlowIcons/MahjongDeluxe.info ""
+    Copy Icons/GlowIcons/Drawer.info /MahjongDeluxe.info
+
+Lizenz
+  Programm: GPL-3.0-or-later. Der Quelltext liegt in der Schublade "Source".
+  Grafik, Klänge und Ebenen: CC BY-SA 4.0. Alle Texte stehen in "Licences".
+
+Mitwirkende
+  Soundplayer: PFPlayer (PaulaFrame) von Foxman
+  https://github.com/Foxxxxman/pfplayer
+  Schrift: DejaVu
+  Titelbild, Koi Pond, Stone Garden, Old Shrine und Fox Priestess: mit ChatGPT
+  erzeugt

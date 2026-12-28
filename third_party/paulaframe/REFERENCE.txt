@@ -1,0 +1,89 @@
+PaulaFrame (pfplayer) 0.2.4 - all calls
+=======================================
+
+A6 is always $dff000. At most D0, D1, A0 and A1 are changed. C programs include
+paulaframe.h. In assembler every symbol starts with an underscore.
+
+
+Calls of the ptplayer manual
+----------------------------
+mt_install      a0 = VBR, d0.b = PAL (not 0) or NTSC (0)
+                Takes over CIA-B and Paula, sets mt_Enable to 0. Interrupt 6 of
+                a network or sound card goes on to the vector found here.
+mt_install      (_os objects) no input. d0 = 1: fine, 0: failed. The reason is
+                in pf_oserr: 1 voices, 2 ciab.resource, 4 Timer A, 8 Timer B.
+                After a failure do not call mt_remove.
+mt_remove       Gives back timers, vector, filter and voices.
+mt_init         a0 = module, a1 = samples or 0, d0.b = song position
+                Speed 6, 125 BPM, volume 64.
+mt_end          Ends music, loops and effects.
+mt_playfx       a0 = effect. d0 = pointer, or 0 if refused.
+mt_loopfx       a0 = effect. Loops on a fixed voice with the highest priority.
+mt_stopfx       d0.b = voice. Ends an effect or loop at once.
+mt_soundfx      a0 = sample, d0.w = words, d1.w = period, d2.w = volume
+                The old call for a simple effect.
+mt_musicmask    d0.b = bits. The automatic choice never takes these voices.
+mt_channelmask  d0.b = bits. Cleared bits mute the music of that voice.
+mt_mastervol    d0.w = 0 to 64. Volume of the music, not of the effects.
+mt_samplevol    d0.w = instrument, d1.b = 0 to 64. New default volume from the
+                next note on.
+mt_music        One tick. Only with the vblank and no_timers objects.
+mt_dmaon        Only with no_timers, 550 E clocks after mt_music.
+mt_setrep       Only with no_timers, 550 E clocks after mt_dmaon.
+
+mt_Enable (byte)         starts and pauses the music
+mt_E8Trigger (byte)      the last value of E8x
+mt_MusicChannels (byte)  keeps so many voices free for the music
+
+An effect has 12 bytes:
+   dc.l  sample
+   dc.w  words, period, volume
+   dc.b  voice, priority
+Voice -1 takes the least important one. Priority runs from 1 to 127 as in
+ptplayer, here also up to 255.
+
+
+Always included
+---------------
+pf_position     d0 = passes << 16 | position << 8 | row, where the song goes on
+pf_tempo        d0 = E clocks per tick << 16 | speed << 8 | tick in the row
+pf_busy         d0 = bits 0 to 3: an effect still sounds on this voice
+pf_drain        Takes no new effects, ends loops and returns the voices that
+                are still sounding. Call it once per frame before you leave a
+                scene. When it returns 0, call mt_end. It never waits.
+
+
+Request numbers (the extras and diagnose objects)
+-------------------------------------------------
+pf_playfx, pf_loopfx
+                As mt_playfx and mt_loopfx, but d0 is a number that is never
+                given twice. 0 = refused. A voice of PF_LEFT or PF_RIGHT limits
+                the choice to one side.
+pf_state        d0 = number. Returns 0 unknown or too old, 1 accepted,
+                2 playing, 3 played completely, 4 displaced, 5 stopped.
+                The last eight requests of each voice can be asked for.
+pf_cancel       d0 = number. Stops exactly this effect and never another one.
+
+The player notices the end of a sound on the next tick. If the next effect
+takes the same voice in between, the sound is reported as displaced.
+
+
+Music ducking (the extras and diagnose objects)
+-----------------------------------------------
+pf_duck         d0.b = rest, d1.b = priority
+                The music falls to rest/64 while an effect of at least this
+                priority plays. Priority 0 or rest 64 switches it off.
+
+
+Diagnostics (the diagnose object)
+---------------------------------
+pf_diag         d0 = pointer to counters: lost ticks, longest delay, commands
+                without effect and the last eight places. See paulaframe.h.
+
+
+If another program holds a timer
+--------------------------------
+With paulaframe_os_bildtakt.o one free CIA-B timer is enough. mt_install
+returns 1, pf_oserr names the missing timer (4 or 8), and the video frame
+drives the song. The tempo is right on average, single ticks are up to one
+frame off. If both timers are taken, mt_install fails.

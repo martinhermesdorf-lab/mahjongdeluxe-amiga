@@ -1,0 +1,10 @@
+m68k-amigaos-gcc f39c099131d64f006542bf396fa3a071b3a48ed3
+binutils 0f83cca59cfa3c82f19dfc48ca78c458ba57757d
+gcc f4252cbc0ea96288c3b23c0339ebf3bc833ba3ac
+libnix 796f3c373458d8cc59c6f7dc679d95da3c2ca403
+sfdc 20f180e3518de8f45fe4ef1f8d92fd7c97138e97
+newlib-cygwin 2fa03968945dfdcfbb2281df4a7b9cd5176c9353
+amiga-netinclude 0d69ed68706c477726ca9c1a18f18779070fb4a8
+amitools-0.11.0.dist-info
+greenlet-3.5.6.dist-info
+machine68k-0.5.3.dist-info

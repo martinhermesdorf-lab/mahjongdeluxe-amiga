@@ -1,0 +1,7 @@
+0.9.15 ASM-TEST: C/68030 hybrid, based on 0.9.14.
+ScaleRow68k uses quotient/remainder stepping and RGB/RGBA copies.
+Startup self-test compares assembly output with C and falls back to C on mismatch.
+Used for cached background, block background and dirty-region background.
+Tile rendering, RTG calls, allocation and 128 KiB stack unchanged.
+Build: VBCC + VASM, Amiga Hunk. Host reference arithmetic checked.
+Actual 68k self-test, speed and stability must be tested on Amiga/FS-UAE.

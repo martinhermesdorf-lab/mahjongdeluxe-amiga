@@ -1,0 +1,10 @@
+# Raw image data must never get line ending conversion
+*.rgb binary
+*.rgba binary
+*.mask binary
+*.png binary
+*.8svx binary
+*.mod binary
+*.o binary
+*.jpg binary
+*.pal binary

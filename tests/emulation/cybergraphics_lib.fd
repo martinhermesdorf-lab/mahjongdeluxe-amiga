@@ -1,0 +1,5 @@
+##base _CyberGfxBase
+##bias 126
+##public
+WritePixelArray(srcRect,SrcX,SrcY,SrcMod,RastPort,DestX,DestY,SizeX,SizeY,SrcFormat)(a0,d0/d1/d2/a1/d3/d4/d5/d6/d7)
+##end

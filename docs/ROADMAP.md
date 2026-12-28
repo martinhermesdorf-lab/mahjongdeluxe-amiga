@@ -1,0 +1,31 @@
+# Roadmap
+
+- [x] V0.9.18–0.9.20.6: redesigned tiles, compact spacing, graphical menus and logging.
+- [x] V0.9.21: newly generated 201 layouts.
+- [x] V0.9.21.1–0.9.21.3: menu and splash optimization.
+- [x] V0.9.21.4: level progression; 19/19 user tests passed.
+- [x] V0.9.21.5: shuffle notification; 16/16 user tests passed, target memory confirmed.
+- [x] Synchronize source and assets: 52/52 update files matched; local clean build byte-identical to tested executable.
+- [x] V0.9.21.6: gameplay UI.
+- [x] V0.9.21.7: GCC toolchain.
+- [x] V0.9.22.1: fullscreen screen mode requester.
+- [x] V0.9.23: tile set preview.
+- [x] V0.9.24: music and sound effects.
+- [x] V0.9.25: menu headings centred, menu lettering, credits.
+- [x] V0.9.26: M switches the music in the game.
+- [x] V0.9.27: three selectable backgrounds.
+- [x] V0.9.28: revised Fox Shrine and River Valley.
+- [x] V0.9.29: six selectable backgrounds.
+- [x] V0.9.30: Fox Shrine removed, five selectable backgrounds.
+- [x] V0.9.31: PFPlayer credit and licence exception, Aminet package.
+- [x] V0.9.32: resume an unfinished game, German texts, level selection with previews.
+- [x] V0.9.33: AGA fallback screen, 640 x 512 in 256 colours.
+- [x] V0.9.34: wrong colours on the AGA screen fixed.
+- [x] V0.9.35: one level selection only, the one with previews.
+- [x] Test on real hardware: Amiga with PiStorm, done by the project owner on 28 December 2026. No original 68030 is available.
+- [x] Final regression tests, free memory measured after sound start.
+- [x] V1.0 prepared: version, texts, Aminet package.
+- [ ] Review the licence note for the ChatGPT pictures (Koi Pond, Stone Garden, Old Shrine, Fox Priestess) before release.
+- [ ] Author name and e-mail address for the Aminet readme.
+- [x] libnix runtime: public domain according to its Aminet readme.
+- [ ] V1.0: public GitHub and Aminet release after clearance.

@@ -1,0 +1,1 @@
+cd ${AGCC:-$PWD} && make -j4 "${@:-libnix}" -o ${AGCC:-$PWD}/download/NDK3.2.lha -o ${AGCC:-$PWD}/projects/NDK3.2/_unpacked -o lha PREFIX=/opt/amiga GCC_LANGUAGES=c,c++ GCC_PREREQUISITE_SOURCES= BINUTILS_PREREQUISITE_SOURCES=

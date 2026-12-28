@@ -1,0 +1,1 @@
+No-moves overlay: persistent gold/green panel with clickable Shuffle, no new assets. Checks after removal, undo, shuffle and level initialization. Timer continues in timed mode; timeout clears overlay. At shuffle limit use U or R. ESC returns to menu. No automatic shuffle. Existing save format unchanged. Host level/shuffle tests passed; Amiga UI testing pending.

@@ -1,0 +1,61 @@
+Mahjong Deluxe 1.0
+==================
+
+Requirements
+  AmigaOS 3.x, 68030 or better, 1 MB Chip RAM, 16 MB Fast RAM and
+  a graphics card with Picasso96 or CyberGraphX and a screen mode of 15 bit or
+  more. Without a graphics card the game uses an AGA screen of 640 x 512 in 256
+  colours. That is slower.
+
+Start
+  Double-click MahjongDeluxe. Keep the drawer "assets" next to the program.
+  The program saves your progress and a log file in its own drawer, so do not
+  run it from a write-protected disk.
+
+How to play
+  Remove all tiles in pairs. Two tiles go together when they show the same
+  picture. A tile is free when no tile lies on it and its left or right side
+  is open. Click one free tile, then the matching one.
+  Esc leaves the board and saves the game. Continue in the main menu brings it
+  back, also after a restart. One game is kept: the last one you left.
+  Choose Level shows all layouts; a tick marks the solved ones.
+  Relax mode has no clock. Timed mode counts points and keeps highscores.
+
+Keys in the game
+  H  hint                      F  full screen or window
+  U  undo                      M  music on or off
+  S  shuffle                   K  sound effects on or off
+  B  next background           Esc  back to the menu
+
+Keys in the menu
+  J  music on or off           M  choose the screen mode
+  Ctrl+A switches between graphics card and AGA screen, in the game too.
+  Options also switches between English and German.
+  Options shows a small picture of tile set and background. Click it to change.
+
+If something goes wrong
+  Look at MahjongDeluxe.log in the program's drawer.
+  Picture wrong on the graphics card? Press Ctrl+A for the AGA screen. If you
+  cannot see anything, remove the brackets from the tool type (AGA) in the icon
+  of the program, or type MahjongDeluxe AGA in a Shell.
+  To start from scratch, delete MahjongDeluxe0921.save, MahjongDeluxe0921.bak
+  and MahjongDeluxe.game.
+
+Other icons
+  The drawer "Icons" holds a MagicWB and a GlowIcons set. The MagicWB icons
+  need the MagicWB colours, the GlowIcons need AmigaOS 3.5 or newer. To use a
+  set, open a Shell in the game's drawer and type, for example:
+    Copy Icons/GlowIcons/#?.txt.info ""
+    Copy Icons/GlowIcons/MahjongDeluxe.info ""
+    Copy Icons/GlowIcons/Drawer.info /MahjongDeluxe.info
+
+Licence
+  Program: GPL-3.0-or-later. The source code is in the drawer "Source".
+  Graphics, sounds and layouts: CC BY-SA 4.0. All texts are in "Licences".
+
+Credits
+  Sound player: PFPlayer (PaulaFrame) by Foxman
+  https://github.com/Foxxxxman/pfplayer
+  Lettering: DejaVu fonts
+  Title screen, Koi Pond, Stone Garden, Old Shrine and Fox Priestess:
+  generated with ChatGPT

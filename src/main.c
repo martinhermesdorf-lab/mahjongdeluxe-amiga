@@ -1,0 +1,1215 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ * Additional permission for the PFPlayer object file: see LICENSE-EXCEPTION.txt. */
+#include <exec/types.h>
+#include <exec/exec.h>
+#include <exec/memory.h>
+#include <intuition/intuition.h>
+#include <graphics/gfx.h>
+#include <graphics/rastport.h>
+#include <proto/exec.h>
+#include <proto/intuition.h>
+#include <proto/graphics.h>
+#include <libraries/asl.h>
+#include <proto/asl.h>
+#include <proto/dos.h>
+#include <proto/locale.h>
+#include <proto/icon.h>
+#include <workbench/startup.h>
+#include <workbench/workbench.h>
+#include <graphics/modeid.h>
+#include <graphics/displayinfo.h>
+#include <intuition/screens.h>
+#include <utility/hooks.h>
+#include <string.h>
+#include <stdio.h>
+#include <stdarg.h>
+#include <stddef.h>
+#include <time.h>
+/* libnix: referencing __stkinit moves the program to a stack of __stack bytes. */
+unsigned long __stack=131072;
+extern void __stkinit(void);
+void *__stkinit_ref=(void *)__stkinit;
+__attribute__((used)) static const char version_tag[]="$VER: MahjongDeluxe 1.0 (28.12.2026)";
+#include <graphics/view.h>
+#include <graphics/gfxbase.h>
+#include <intuition/intuitionbase.h>
+static FILE *debug_log;
+static void LogOpen(void) { debug_log=fopen("PROGDIR:MahjongDeluxe.log","w"); }
+static void LogClose(void) { if(debug_log){fclose(debug_log);debug_log=NULL;} }
+static void Logf(const char *fmt, ...) { va_list ap; if(!debug_log)return; va_start(ap,fmt); vfprintf(debug_log,fmt,ap); va_end(ap); fflush(debug_log); }
+static void Log(const char *s) { Logf("%s\n",s); }
+#include "background.h"
+#include "glyphs.h"
+#include "uifont.h"
+struct GfxBase *GfxBase;
+struct IntuitionBase *IntuitionBase;
+#include "mahjong.h"
+#include "sound.h"
+struct Library *CyberGfxBase;
+struct Library *AslBase;
+struct LocaleBase *LocaleBase;
+struct Library *IconBase;
+/* Texts stand in both languages where they are used; the build converts them to Latin-1. */
+static int german=0;
+static const char *T(const char *en,const char *de){return german?de:en;}
+/* First start: German if it is the preferred language of the system. */
+static void SystemLanguage(void){
+ struct Locale *l;
+ if(!(LocaleBase=(struct LocaleBase *)OpenLibrary("locale.library",38)))return;
+ if((l=OpenLocale(NULL))){if(l->loc_PrefLanguages[0])german=!strncmp((const char *)l->loc_PrefLanguages[0],"deutsch",7);CloseLocale(l);}
+ CloseLibrary((struct Library *)LocaleBase);LocaleBase=NULL;
+}
+/* Place in the bitmap fonts: ASCII 32..126, then the German letters. */
+#define GLYPHS 102
+static int Glyph(int c){
+ static const unsigned char extra[]={196,214,220,228,246,252,223}; int i;
+ c&=255;if(c>=32&&c<=126)return c-32;
+ for(i=0;i<7;i++)if(c==extra[i])return 95+i;
+ return '?'-32;
+}
+extern ULONG CgxIsCyberModeID(struct Library *,ULONG);
+/* All arguments are longwords on the stack; see scale.s. */
+extern ULONG CgxWritePixelArray(struct Library *,APTR,ULONG,ULONG,ULONG,struct RastPort *,ULONG,ULONG,ULONG,ULONG,ULONG);
+extern void ScaleRow68k(const UBYTE *asm("a0"),UBYTE *asm("a1"),ULONG asm("d0"),ULONG asm("d1"),ULONG asm("d2"),ULONG asm("d3"),ULONG asm("d4"));
+static int asm_ok=0;
+static void ScaleRow(const UBYTE *src,UBYTE *dst,int out,int in,int start,int count,int bpp){int x;if(asm_ok)ScaleRow68k(src,dst,out,in,(ULONG)start*in,count,bpp);else for(x=0;x<count;x++)memcpy(dst+x*bpp,src+4*((long)(start+x)*in/out),bpp);}
+static void TestScale(void){UBYTE src[28],a[52],b[52];int i,w,k,n;for(i=0;i<28;i++)src[i]=(UBYTE)(i*19);asm_ok=1;for(w=1;w<=13;w++)for(k=3;k<=4;k++)for(n=0;n<w;n++){memset(a,0x55,sizeof a);memset(b,0x55,sizeof b);ScaleRow68k(src,a,w,7,n*7,w-n,k);for(i=n;i<w;i++)memcpy(b+(i-n)*k,src+4*(i*7/w),k);if(memcmp(a,b,sizeof a))asm_ok=0;}Log(asm_ok?"ASM scale self-test OK":"ASM scale self-test FAILED; C fallback");}
+static UBYTE *rgb=NULL,*atlas=NULL;
+static UBYTE *rgbscaled=NULL;
+static ULONG rgbsize=0;
+static int rgbrows=0;
+static void FreeScaledRGB(void){if(rgbscaled){ULONG *g=(ULONG *)(rgbscaled+rgbsize);if(g[0]!=0x4d443914UL || g[1]!=0xabcdef01UL) Log("ERROR: scaled RGB guard damaged");FreeMem(rgbscaled,rgbsize+8);rgbscaled=NULL;}}
+static UBYTE *AllocScaledRGB(ULONG n){UBYTE *p=AllocMem(n+8,MEMF_FAST|MEMF_PUBLIC);if(!p)p=AllocMem(n+8,MEMF_PUBLIC);if(p){ULONG *g=(ULONG *)(p+n);g[0]=0x4d443914UL;g[1]=0xabcdef01UL;}return p;}
+static int tileset=0,rtg=0,maximized=0,restore_x,restore_y,restore_w,restore_h;
+static UBYTE *ReadAsset(const char *name,ULONG size){FILE *f=fopen(name,"rb");UBYTE *p;if(!f)return NULL;p=AllocMem(size,MEMF_PUBLIC);if(p&&fread(p,1,size,f)!=size){FreeMem(p,size);p=NULL;}fclose(f);return p;}
+#define ATLAS_SIZE (34UL*48*60*4)
+static UBYTE *atlases[3]={NULL,NULL,NULL};
+static void LoadAtlases(void){int i;char name[80];for(i=0;i<3;i++){sprintf(name,"PROGDIR:assets/tileset%d.rgba",i+1);atlases[i]=ReadAsset(name,ATLAS_SIZE);Logf("Tile set %d: %s\n",i+1,atlases[i]?"OK":"unavailable");}if(!atlases[tileset]){for(i=0;i<3;i++)if(atlases[i]){tileset=i;break;}}atlas=atlases[tileset];}
+static void SwitchAtlas(void){int i,next;WaitBlit();for(i=1;i<=3;i++){next=(tileset+i)%3;if(!rtg||atlases[next]){tileset=next;atlas=atlases[next];break;}}Log("Tile set switch complete");}
+static void FreeAtlases(void){int i;WaitBlit();atlas=NULL;for(i=0;i<3;i++)if(atlases[i]){FreeMem(atlases[i],ATLAS_SIZE);atlases[i]=NULL;}}
+/* Selectable background pictures, 760 x 560 RGBA. Only the current one is kept in memory. */
+#define BACKGROUNDS 5
+#define BACKGROUND_SIZE (760UL*560*4)
+static const char *const background_name[BACKGROUNDS]={"KOI POND","RIVER VALLEY","STONE GARDEN","OLD SHRINE","FOX PRIESTESS"};
+static const char *const background_name_de[BACKGROUNDS]={"KOI-TEICH","FLUSSTAL","STEINGARTEN","ALTER SCHREIN","FUCHSPRIESTERIN"};
+static int background=0;
+static int ReadBackground(int n){
+ char name[40]; FILE *f; int ok=0;
+ if(n)sprintf(name,"PROGDIR:assets/background%d.rgba",n+1);else strcpy(name,"PROGDIR:assets/background.rgba");
+ f=fopen(name,"rb");
+ if(f){if(!fseek(f,0,SEEK_END)&&ftell(f)==(long)BACKGROUND_SIZE&&!fseek(f,0,SEEK_SET))ok=fread(rgb,1,BACKGROUND_SIZE,f)==BACKGROUND_SIZE;fclose(f);}
+ Logf("Background picture %d: %s\n",n+1,ok?"OK":"unavailable");
+ return ok;
+}
+/* Load the picture n or, if it is missing, the next one that can be read. */
+static int LoadBackground(int n){int i;for(i=0;i<BACKGROUNDS;i++)if(ReadBackground((n+i)%BACKGROUNDS)){background=(n+i)%BACKGROUNDS;return 1;}return 0;}
+/* Screen without graphics card: AGA, 640 x 512 with 256 colours. The pictures stay 24 bit in
+ * memory; they are dithered and mapped to the palette when they are written to the screen.
+ * assets/agaN.pal (tools/aga_palettes.py): 256 colours, then the pen for each 15 bit colour. */
+#define AGA_W 640
+#define AGA_H 512
+#define AGA_LUT 32768UL
+static int aga=0,aga_forced=0,aga_palette=-1;   /* aga_forced: chosen by the player */
+static UBYTE *aga_lut=NULL;
+static UWORD *aga_quant=NULL;                  /* [channel][16 dither steps][256] parts of the 15 bit colour */
+static UBYTE aga_colour[768];
+#define AGA_QUANT (3UL*16*256*sizeof(UWORD))
+static void AgaFree(void){if(aga_lut)FreeMem(aga_lut,AGA_LUT);if(aga_quant)FreeMem(aga_quant,AGA_QUANT);aga_lut=NULL;aga_quant=NULL;aga_palette=-1;}
+static int AgaTables(void){
+ int c,d,v,q;
+ if(!aga_lut)aga_lut=AllocMem(AGA_LUT,MEMF_PUBLIC);
+ if(!aga_quant&&(aga_quant=AllocMem(AGA_QUANT,MEMF_PUBLIC)))
+  for(c=0;c<3;c++)for(d=0;d<16;d++)for(v=0;v<256;v++){q=v+4+((2*d-15)*3)/8;if(q<0)q=0;if(q>255)q=255;aga_quant[(c*16+d)*256+v]=(q>>3)<<(10-5*c);}
+ return aga_lut&&aga_quant;
+}
+static int AgaRead(int n){
+ char name[40]; FILE *f; int ok;
+ sprintf(name,"PROGDIR:assets/aga%d.pal",n);
+ if(!(f=fopen(name,"rb")))return 0;
+ ok=fread(aga_colour,1,768,f)==768&&fread(aga_lut,1,AGA_LUT,f)==AGA_LUT;fclose(f);
+ return ok;
+}
+static UBYTE AgaPen(int r,int g,int b){return aga_lut[(ULONG)(r>>3)<<10|(g>>3)<<5|b>>3];}
+static void AgaWrite(struct RastPort *rp,const UBYTE *p,int stride,int x,int y,int w,int h,int bpp){
+ static const UBYTE order[4][4]={{0,8,2,10},{12,4,14,6},{3,11,1,9},{15,7,13,5}};
+ static ULONG block[AGA_W/4*16]; int i,k,row,rows; const UWORD *q[4]; const UBYTE *s,*lut=aga_lut; UBYTE *d;
+ if(x+w>AGA_W)w=AGA_W-x;if(y+h>AGA_H)h=AGA_H-y;
+ if(w<=0||h<=0)return;
+ for(;h>0;h-=rows,y+=rows){
+  rows=h>16?16:h;
+  for(row=0;row<rows;row++,p+=stride){
+   for(k=0;k<4;k++)q[k]=aga_quant+order[(y+row)&3][(x+k)&3]*256;
+   s=p;d=(UBYTE *)block+(ULONG)row*AGA_W;
+   for(i=0;i<w;i++,s+=bpp){const UWORD *t=q[i&3];*d++=lut[t[s[0]]|t[16*256+s[1]]|t[32*256+s[2]]];}
+  }
+  /* The CPU writes the planes. A RectFill before this may still be running: without the wait
+   * the blitter would overwrite the last plane and the colours would be wrong. */
+  WaitBlit();
+  WriteChunkyPixels(rp,x,y,x+w-1,y+rows-1,(UBYTE *)block,AGA_W);
+ }
+}
+static void RGBWrite(struct RastPort *rp,UBYTE *p,int stride,int x,int y,int w,int h){ULONG bw,bh;if(!p||!rp||!rp->BitMap||x<0||y<0||w<=0||h<=0||stride<w*3||stride>65535)return;if(aga){AgaWrite(rp,p,stride,x,y,w,h,3);return;}bw=GetBitMapAttr(rp->BitMap,BMA_WIDTH);bh=GetBitMapAttr(rp->BitMap,BMA_HEIGHT);/* Window RastPort coordinates are layer-relative. */if(!rp->Layer&&((ULONG)x+w>bw||(ULONG)y+h>bh))return;CgxWritePixelArray(CyberGfxBase,p,0,0,stride,rp,x,y,w,h,0);}
+static void RGBAWrite(struct RastPort *rp,UBYTE *p,int stride,int x,int y,int w,int h){ULONG bw,bh;if(!p||!rp||!rp->BitMap||x<0||y<0||w<=0||h<=0||stride<w*4||stride>65535)return;if(aga){AgaWrite(rp,p,stride,x,y,w,h,4);return;}bw=GetBitMapAttr(rp->BitMap,BMA_WIDTH);bh=GetBitMapAttr(rp->BitMap,BMA_HEIGHT);/* Window RastPort coordinates are layer-relative. */if(!rp->Layer&&((ULONG)x+w>bw||(ULONG)y+h>bh))return;CgxWritePixelArray(CyberGfxBase,p,0,0,stride,rp,x,y,w,h,1);}
+
+
+
+#define WIN_W 760
+#define WIN_H 560
+#define TILE_DRAW_W 34
+#define TILE_DRAW_H 38
+#define ORIGIN_X 92
+#define ORIGIN_Y 116
+
+static Tile tiles[TILE_COUNT];
+static int selected=-1, current_level=1, screen_mode=0;
+static int timed=0, undo_count=0, ua[TILE_COUNT/2], ub[TILE_COUNT/2], expired=0, finished=0;
+static ULONG started, elapsed, score;
+static int shuffles=0, no_moves=0;
+static unsigned long shuffle_seed=1234567UL;
+static unsigned char solved[LEVEL_COUNT];
+static unsigned long best[LEVEL_COUNT];
+static int pref_x=20,pref_y=10,pref_w=760,pref_h=560;
+static int save_error=0,pref_full=0;
+/* Fullscreen mode chosen in the requester; INVALID_ID = use the desktop's screen. */
+static ULONG pref_mode=INVALID_ID,pref_mw=0,pref_mh=0,pref_md=0;
+static struct Screen *own_screen=NULL;
+static void LoadPrefs(void){
+ FILE *f=fopen("PROGDIR:MahjongDeluxe0921.save","r"); int i,t,l,x,y,w,h,v; unsigned long b; char magic[16];
+ unsigned char done[LEVEL_COUNT]; unsigned long scores[LEVEL_COUNT];
+ if(!f)f=fopen("PROGDIR:MahjongDeluxe0921.bak","r");
+ if(!f)return;
+ if(fscanf(f,"%15s%d%d%d%d%d%d",magic,&t,&l,&x,&y,&w,&h)!=7 || strcmp(magic,"MD0921") || t<0||t>1||l<1||l>LEVEL_COUNT||x<0||y<0||x>8192||y>8192||w<640||h<480||w>8192||h>8192){fclose(f);return;}
+ for(i=0;i<LEVEL_COUNT;i++){if(fscanf(f,"%d%lu",&v,&b)!=2||v<0||v>1||b>1000000UL){fclose(f);return;}done[i]=v;scores[i]=b;}
+ if(fscanf(f,"%d",&v)==1 && (v>=0 && v<3))tileset=v; if(fscanf(f,"%d",&v)==1&&(v==0||v==1))pref_full=v;
+ {unsigned long m,mw,mh,md; if(fscanf(f,"%lu%lu%lu%lu",&m,&mw,&mh,&md)==4&&mw>=640&&mh>=480&&mw<=8192&&mh<=8192&&md>=15&&md<=32){pref_mode=m;pref_mw=mw;pref_mh=mh;pref_md=md;}}
+ {char key[8];int m,s;fseek(f,0,SEEK_SET);while(fgets(key,sizeof key,f))if(!strncmp(key,"AUDIO ",6)){m=key[6];if(fscanf(f,"%d",&s)==1){music_on=m!='0';sound_on=s!=0;}}else if(!strncmp(key,"SCENE ",6)){if(key[6]>='0'&&key[6]<'0'+BACKGROUNDS)background=key[6]-'0';}else if(!strncmp(key,"LANG ",5))german=key[5]=='1';else if(!strncmp(key,"AGA ",4))aga_forced=key[4]=='1';}
+ fclose(f); timed=t;current_level=l;pref_x=x;pref_y=y;pref_w=w;pref_h=h;memcpy(solved,done,sizeof solved);memcpy(best,scores,sizeof best);
+}
+static void SavePrefs(struct Window *w){
+ FILE *f; int i,ok=1; save_error=0;
+ f=fopen("PROGDIR:MahjongDeluxe0921.tmp","w");if(!f){save_error=1;return;}
+ if(fprintf(f,"MD0921 %d %d %d %d %d %d\n",timed,current_level,maximized?restore_x:w->LeftEdge,maximized?restore_y:w->TopEdge,maximized?restore_w:w->Width,maximized?restore_h:w->Height)<0)ok=0;
+ for(i=0;i<LEVEL_COUNT;i++)if(fprintf(f,"%d %lu\n",(int)solved[i],best[i])<0)ok=0;
+ if(fprintf(f,"%d\n%d\n",tileset,aga?pref_full:maximized)<0)ok=0; if(pref_mode!=INVALID_ID&&fprintf(f,"%lu %lu %lu %lu\n",pref_mode,pref_mw,pref_mh,pref_md)<0)ok=0; if(fprintf(f,"AUDIO %d %d\nSCENE %d\nLANG %d\nAGA %d\n",music_on,sound_on,background,german,aga_forced)<0)ok=0; if(fclose(f)!=0)ok=0;
+ if(ok){remove("PROGDIR:MahjongDeluxe0921.bak");rename("PROGDIR:MahjongDeluxe0921.save","PROGDIR:MahjongDeluxe0921.bak");if(rename("PROGDIR:MahjongDeluxe0921.tmp","PROGDIR:MahjongDeluxe0921.save")!=0){rename("PROGDIR:MahjongDeluxe0921.bak","PROGDIR:MahjongDeluxe0921.save");ok=0;}}
+ if(!ok){save_error=1;puts("WARNING: cannot save progress");}
+}
+/* First level and number of levels of a difficulty. */
+static const int group_first[3]={1,72,142},group_count[3]={71,70,60};
+static int Group(int level){return level<=71?0:level<=141?1:2;}
+static ULONG TimeLimit(void){return 900-Group(current_level)*180;}
+/* One unfinished game in its own file, written when the player leaves the board. */
+#define GAME_FILE "PROGDIR:MahjongDeluxe.game"
+#define GAME_TMP "PROGDIR:MahjongDeluxe.gtmp"
+static int game_saved=0;                       /* the file holds the game on the board */
+static int resume_level=0,resume_tiles=0;      /* contents of the file, 0 = none */
+static int board_count;
+static unsigned long GameSum(unsigned long sum,long v){return ((sum*33)^(unsigned long)v)&0xffffffUL;}
+static void DeleteGame(void){remove(GAME_FILE);game_saved=resume_level=0;}
+static void SaveGame(void){
+ FILE *f; int i,ok,rem=MahjongRemaining(tiles); unsigned long sum=0; long head[8];
+ if(finished||expired){if(game_saved)DeleteGame();return;}
+ if(!game_saved&&rem==board_count)return;     /* nothing played: keep an older saved game */
+ if(!(f=fopen(GAME_TMP,"w"))){Log("WARNING: cannot save the game");return;}
+ head[0]=current_level;head[1]=timed;head[2]=elapsed;head[3]=score;head[4]=shuffles;head[5]=shuffle_seed&0x7fffffffUL;head[6]=undo_count;head[7]=board_count;
+ ok=fprintf(f,"MDGAME1\n")>0;
+ for(i=0;i<8;i++){sum=GameSum(sum,head[i]);if(fprintf(f,"%ld\n",head[i])<0)ok=0;}
+ for(i=0;i<undo_count;i++){sum=GameSum(GameSum(sum,ua[i]),ub[i]);if(fprintf(f,"%d %d\n",ua[i],ub[i])<0)ok=0;}
+ for(i=0;i<board_count;i++){sum=GameSum(GameSum(sum,tiles[i].type),tiles[i].removed);if(fprintf(f,"%d %d\n",tiles[i].type,tiles[i].removed)<0)ok=0;}
+ if(fprintf(f,"%lu\n",sum)<0)ok=0;
+ if(fclose(f)!=0)ok=0;
+ if(ok){remove(GAME_FILE);ok=!rename(GAME_TMP,GAME_FILE);}
+ if(ok){game_saved=1;resume_level=current_level;resume_tiles=rem;Logf("Game saved: level %d, %d tiles left\n",current_level,rem);}
+ else{remove(GAME_TMP);Log("WARNING: cannot save the game");}
+}
+/* Read the saved game; with apply it is put on the board. A damaged file is ignored. */
+static int LoadGame(int apply){
+ static int la[TILE_COUNT/2],lb[TILE_COUNT/2],type[TILE_COUNT],gone[TILE_COUNT],faces[TILE_COUNT/2];
+ FILE *f=fopen(GAME_FILE,"r"); char magic[12]; long head[8]; unsigned long sum=0,want; int i,n=0,ok; const unsigned char (*xyz)[3];
+ resume_level=0;
+ if(!f)return 0;
+ ok=fscanf(f,"%11s",magic)==1&&!strcmp(magic,"MDGAME1");
+ for(i=0;ok&&i<8;i++){ok=fscanf(f,"%ld",&head[i])==1;if(ok)sum=GameSum(sum,head[i]);}
+ ok=ok&&head[0]>=1&&head[0]<=LEVEL_COUNT&&(head[1]==0||head[1]==1)&&head[2]>=0&&head[2]<=900-Group(head[0])*180&&head[3]>=0&&head[3]<=1000000&&head[4]>=0&&head[4]<=5&&head[7]==MahjongGeometry(head[0],&xyz)&&head[6]>=0&&head[6]*2<=head[7];
+ for(i=0;ok&&i<head[6];i++){ok=fscanf(f,"%d%d",&la[i],&lb[i])==2&&la[i]>=0&&la[i]<head[7]&&lb[i]>=0&&lb[i]<head[7]&&la[i]!=lb[i];if(ok)sum=GameSum(GameSum(sum,la[i]),lb[i]);}
+ memset(faces,0,sizeof faces);
+ for(i=0;ok&&i<head[7];i++){ok=fscanf(f,"%d%d",&type[i],&gone[i])==2&&type[i]>=0&&type[i]<34&&(gone[i]==0||gone[i]==1);if(ok){sum=GameSum(GameSum(sum,type[i]),gone[i]);if(!gone[i]){n++;faces[type[i]]++;}}}
+ ok=ok&&fscanf(f,"%lu",&want)==1&&want==sum&&n>0;
+ fclose(f);
+ for(i=0;ok&&i<TILE_COUNT/2;i++)if(faces[i]&1)ok=0;
+ for(i=0;ok&&i<head[6];i++)if(!gone[la[i]]||!gone[lb[i]])ok=0;
+ if(!ok){Log("Saved game is damaged and is ignored");return 0;}
+ resume_level=head[0];resume_tiles=n;
+ if(!apply)return 1;
+ if(!MahjongInitLevel(tiles,head[0]))return 0;
+ current_level=head[0];timed=head[1];elapsed=head[2];score=head[3];shuffles=head[4];shuffle_seed=head[5];undo_count=head[6];board_count=head[7];
+ for(i=0;i<undo_count;i++){ua[i]=la[i];ub[i]=lb[i];}
+ for(i=0;i<board_count;i++){tiles[i].type=type[i];tiles[i].removed=gone[i];}
+ selected=-1;expired=finished=no_moves=0;game_saved=1;
+ if(timed){ULONG us;CurrentTime(&started,&us);started-=TimeLimit()-elapsed;}
+ Logf("Game resumed: level %d, %d tiles left\n",current_level,n);
+ return 1;
+}
+static LONG pens[56];
+static UBYTE pixels[760*560];
+static int bgready=0;
+static int hint_a=-1,hint_b=-1;
+static int ox,oy,sw=760,sh=560;
+static UBYTE *scaled=NULL;
+static ULONG scaled_size=0;
+static struct BitMap *frame=NULL;
+static struct RastPort frame_rp;
+static void FreeFrame(void){if(frame){WaitBlit(); FreeBitMap(frame); frame=NULL;}}
+static void MakeFrame(struct Window *w){
+ FreeFrame();
+ if(rtg)return; /* Diagnostic: avoid RTG offscreen bitmap path. */
+ frame=AllocBitMap(w->Width,w->Height,GetBitMapAttr(w->RPort->BitMap,BMA_DEPTH),BMF_MINPLANES|BMF_DISPLAYABLE,w->RPort->BitMap);
+ if(frame){InitRastPort(&frame_rp); frame_rp.BitMap=frame; SetFont(&frame_rp,w->RPort->Font); SetDrMd(&frame_rp,JAM1);}
+}
+
+#define TILE_SCALE_X 16
+#define TILE_SCALE_Y 18
+static int board_minx,board_miny,board_step=16,board_x,board_y;
+static int tilex(int i){return board_x+(tiles[i].x-board_minx)*board_step+tiles[i].layer*3;}
+static int tiley(int i){return board_y+(tiles[i].y-board_miny)*board_step-tiles[i].layer*3;}
+static void BoardLayout(void){int i,minx=999,miny=999,maxx=-999,maxy=-999,z=0,w,h;for(i=0;i<TILE_COUNT;i++)if(i<board_count){if(tiles[i].x<minx)minx=tiles[i].x;if(tiles[i].y<miny)miny=tiles[i].y;if(tiles[i].x>maxx)maxx=tiles[i].x;if(tiles[i].y>maxy)maxy=tiles[i].y;if(tiles[i].layer>z)z=tiles[i].layer;}board_minx=minx;board_miny=miny;w=maxx-minx+3;h=maxy-miny+3;board_step=24;if(w*board_step+z*3>720)board_step=(720-z*3)/w;if(h*board_step+z*3>410)board_step=(410-z*3)/h;board_x=(760-w*board_step-z*3)/2;board_y=105+z*3+(410-h*board_step-z*3)/2;}
+static int tile_transform=0,tx0,ty0;
+static int sx(int x){if(tile_transform)x=tx0+(x-tx0)*board_step/TILE_SCALE_X;return ox+(long)x*sw/760;}
+static int sy(int y){if(tile_transform)y=ty0+(y-ty0)*board_step/TILE_SCALE_Y;return oy+(long)y*sh/560;}
+static void FreeMenuCache(void);
+static int last_menu=-1;
+/* Pen-mapped background, only needed when no RGB background is available. */
+static void MakePixels(void){unsigned long j;if(bgready)return;for(j=0;j<sizeof(pixels);j++){LONG p=pens[picture[j]];pixels[j]=(UBYTE)(p<0?0:p);}bgready=1;}
+static void ScaleBackground(void){int y;if(rgbscaled&&rgbrows==sh)for(y=0;y<sh;y++)ScaleRow(rgb+4*((ULONG)((long)y*560/sh)*760),rgbscaled+4*(ULONG)y*sw,sw,760,0,sw,4);}
+/* Without RTG there is only the pen-mapped first picture. */
+static int SwitchBackground(void){if(!rtg||!rgb)return 0;LoadBackground((background+1)%BACKGROUNDS);ScaleBackground();return 1;}
+static void Layout(struct Window *w){
+ int cw=w->Width-w->BorderLeft-w->BorderRight, ch=w->Height-w->BorderTop-w->BorderBottom;
+ int x,y; ULONG need; UBYTE *q;
+ if(cw<1||ch<1)return;
+ FreeMenuCache();
+ MakeFrame(w);
+ if((long)cw*560>(long)ch*760){sh=ch;sw=(long)ch*760/560;}else{sw=cw;sh=(long)cw*560/760;}
+ ox=w->BorderLeft+(cw-sw)/2;oy=w->BorderTop+(ch-sh)/2;
+ need=(ULONG)sw*sh;
+ WaitBlit();
+ if(scaled){FreeMem(scaled,scaled_size);scaled=NULL;}
+ scaled_size=need; scaled=NULL;
+ WaitBlit();
+ FreeScaledRGB();
+ rgbrows=0;
+ if(rtg&&rgb&&sw<=16383){
+   rgbrows=sh;
+   rgbsize=(ULONG)sw*rgbrows*4;
+   Logf("Fast RAM free %lu, largest %lu; requested %lu\n",AvailMem(MEMF_FAST),AvailMem(MEMF_FAST|MEMF_LARGEST),rgbsize);
+   rgbscaled=AllocScaledRGB(rgbsize);
+   while(!rgbscaled && rgbrows>1){rgbrows=(rgbrows+1)/2;rgbsize=(ULONG)sw*rgbrows*4;rgbscaled=AllocScaledRGB(rgbsize);}
+   ScaleBackground();
+   Logf("Background: %ld x %ld, RGB rows %ld, buffer %ld bytes, %s\n",(long)sw,(long)sh,(long)rgbrows,(long)rgbsize,rgbscaled?"OK":"unavailable");
+ }
+ if(!rgbscaled)scaled=AllocMem(need,MEMF_PUBLIC);
+ if(scaled){MakePixels();q=scaled;for(y=0;y<sh;y++){UBYTE *row=pixels+(long)y*560/sh*760;for(x=0;x<sw;x++)*q++=row[(long)x*760/sw];}}
+}
+static void Fill(struct RastPort *rp,int a,int b,int c,int d){a=sx(a);b=sy(b);c=sx(c+1)-1;d=sy(d+1)-1;if(c>=a&&d>=b)RectFill(rp,a,b,c,d);}
+static void M(struct RastPort *rp,int x,int y){Move(rp,sx(x),sy(y));}
+static void D(struct RastPort *rp,int x,int y){Draw(rp,sx(x),sy(y));}
+static void E(struct RastPort *rp,int x,int y,int a,int b){DrawEllipse(rp,sx(x),sy(y),(long)a*sw/760,(long)b*sh/560);}
+
+static char status[80]="";
+
+static void Say(struct RastPort *rp,int x,int y,const char *s) {
+ int row,col,start,c,a,b,d,e; SetDrMd(rp,JAM1);
+ while(*s && x+7<760){c=Glyph(*s++);
+ for(row=0;row<10;row++){col=0;while(col<7){if(!(ui_font[c][row]&(64>>col))){col++;continue;}start=col;while(col<7&&(ui_font[c][row]&(64>>col)))col++;
+ a=sx(x+start);b=sy(y-9+row);d=sx(x+col)-1;e=sy(y-8+row)-1;if(d>=a&&e>=b)RectFill(rp,a,b,d,e);}}
+ x+=7;}
+}
+static void Pen(struct RastPort *rp,int n) { SetAPen(rp,pens[n]<0?0:pens[n]); }
+static void Background(struct Window *w,struct RastPort *rp) {
+    SetAPen(rp,pens[48]); RectFill(rp,w->BorderLeft,w->BorderTop,w->Width-w->BorderRight-1,w->Height-w->BorderBottom-1);
+    if(rtg&&rgbscaled&&rgbrows>0){
+        int base,y,x,rows;
+        for(base=0;base<sh;base+=rgbrows){
+            rows=sh-base;if(rows>rgbrows)rows=rgbrows;
+            if(rgbrows!=sh){for(y=0;y<rows;y++){UBYTE *src=rgb+4*((ULONG)((long)(base+y)*560/sh)*760);UBYTE *dst=rgbscaled+4*(ULONG)y*sw;ScaleRow(src,dst,sw,760,0,sw,4);}}
+            RGBAWrite(rp,rgbscaled,sw*4,ox,oy+base,sw,rows);WaitBlit();
+        }
+    }
+    else if(bgready && scaled) WriteChunkyPixels(rp,ox,oy,ox+sw-1,oy+sh-1,scaled,sw);
+}
+/* Only the part outside the menu frame, so that the open menu does not flicker. */
+static void BackgroundAroundMenu(struct Window *w){
+ struct RastPort *rp=w->RPort; int l=sx(145)-ox,r=sx(616)-ox,t=sy(55)-oy,b=sy(506)-oy;
+ if(!rgbscaled||rgbrows!=sh){last_menu=-1;return;}
+ RGBAWrite(rp,rgbscaled,sw*4,ox,oy,sw,t);
+ RGBAWrite(rp,rgbscaled+4*(ULONG)t*sw,sw*4,ox,oy+t,l,b-t);
+ RGBAWrite(rp,rgbscaled+4*((ULONG)t*sw+r),sw*4,ox+r,oy+t,sw-r,b-t);
+ RGBAWrite(rp,rgbscaled+4*(ULONG)b*sw,sw*4,ox,oy+b,sw,sh-b);WaitBlit();
+}
+static void DrawTile(struct RastPort *rp,int idx,int highlight) {
+    int x=tilex(idx);
+    int y=tiley(idx);
+    int t=tiles[idx].type, face=t%34, n=face%9+1, k,xx,yy,g=-1,row,col,start;
+    tx0=x;ty0=y;tile_transform=1;
+    if(rtg&&atlas){
+      int px=sx(x),py=sy(y),ww=sx(x+34)-px,hh=sy(y+38)-py,xx2,yy2,run,a2; static UBYTE line[1024*3]; UBYTE *src=atlas+(ULONG)(t%34)*48*60*4;
+      if(ww>0&&ww<=1024&&hh>0){for(yy2=0;yy2<hh;yy2++){xx2=0;while(xx2<ww){while(xx2<ww&&src[4*((long)yy2*60/hh*48+(long)xx2*48/ww)+3]<128)xx2++;run=xx2;while(xx2<ww){a2=4*((long)yy2*60/hh*48+(long)xx2*48/ww);if(src[a2+3]<128)break;memcpy(line+3*(xx2-run),src+a2,3);xx2++;}if(xx2>run){RGBWrite(rp,line,(xx2-run)*3,px+run,py+yy2,xx2-run,1);WaitBlit();}}}
+      if(highlight||idx==hint_a||idx==hint_b){Pen(rp,53);M(rp,x,y);D(rp,x+33,y);D(rp,x+33,y+37);D(rp,x,y+37);D(rp,x,y);}tile_transform=0;return;}
+    }
+    Pen(rp,48); Fill(rp,x+3,y+4,x+34,y+38);
+    Pen(rp,49); Fill(rp,x+1,y+1,x+32,y+35);
+    Pen(rp,52); Fill(rp,x+2,y+32,x+31,y+34);
+    Pen(rp,highlight?53:50); Fill(rp,x,y,x+29,y+31);
+    Pen(rp,51); M(rp,x,y); D(rp,x+29,y); M(rp,x,y); D(rp,x,y+31);
+    Pen(rp,49); M(rp,x+29,y+1); D(rp,x+29,y+31); D(rp,x+1,y+31);
+    if(face<9){
+      for(k=0;k<n;k++){xx=x+7+(k%3)*8; yy=y+6+(k/3)*8; Pen(rp,k%2?54:52); E(rp,xx,yy,3,3); E(rp,xx,yy,1,1);}
+    }else if(face<18){
+      for(k=0;k<n;k++){xx=x+5+(k%3)*8; yy=y+3+(k/3)*8; Pen(rp,52); Fill(rp,xx,yy,xx+2,yy+5); Pen(rp,54); M(rp,xx-1,yy+2); D(rp,xx+3,yy+2);}
+    }else{
+      g=face<27?face-18:face-27+9;
+      Pen(rp,face==31?54:face==32?52:55);
+      for(row=0;row<24;row++){col=0;while(col<24){if(!(glyphs[g][row]&(1UL<<(23-col)))){col++;continue;}start=col;while(col<24&&(glyphs[g][row]&(1UL<<(23-col))))col++;Fill(rp,x+3+start,y+1+row,x+2+col,y+1+row);}}
+    }
+    if(idx==hint_a||idx==hint_b){Pen(rp,53); M(rp,x,y);D(rp,x+29,y);D(rp,x+29,y+31);D(rp,x,y+31);D(rp,x,y);M(rp,x+1,y+1);D(rp,x+28,y+1);D(rp,x+28,y+30);D(rp,x+1,y+30);D(rp,x+1,y+1);}
+    tile_transform=0;
+}
+static void Button(struct RastPort *rp,int x,int y,int w,int h,const char *label,int active){
+ Pen(rp,active?52:49); Fill(rp,x,y,x+w-1,y+h-1); Pen(rp,51); M(rp,x,y+h-1);D(rp,x,y);D(rp,x+w-1,y); Pen(rp,50); Say(rp,x+8,y+h/2+4,label);
+}
+static int menu_page=0, splash=1;
+static void GoldSay(struct RastPort *,int,int,const char *);
+static void DrawSplash(struct Window *w){
+ UBYTE *art=NULL,*buf=NULL,*p,*q,*row; int y,x,c,base,rows,n,tw=sw,th=sh,tx=ox,ty=oy; ULONG fx,fy,ix,iy,ax,ay,v0,v1,step,rem,err,den,bytes=0;
+ ULONG s0,u0,s1,u1,s2,u2,load=0,scale=0,output=0; int native=0,ok=0;
+ if((long)tw*768>(long)th*1024)tw=(long)th*1024/768;else th=(long)tw*768/1024;tx+=(sw-tw)/2;ty+=(sh-th)/2;
+ CurrentTime(&s0,&u0);
+ if(rtg&&tw>0&&th>0&&tw<=16000)art=ReadAsset("PROGDIR:assets/title.rgb",1024UL*768*3);
+ CurrentTime(&s1,&u1);load=(s1-s0)*1000000UL+u1-u0;
+ if(art){
+  if(tw==1024&&th==768){native=1;rows=th;RGBWrite(w->RPort,art,3072,tx,ty,tw,th);WaitBlit();CurrentTime(&s2,&u2);output=(s2-s1)*1000000UL+u2-u1;ok=1;}
+  else {
+   rows=th; if((ULONG)tw*rows*3>2UL*1024*1024)rows=(2UL*1024*1024)/((ULONG)tw*3);
+   while(rows>0){bytes=(ULONG)tw*rows*3;if(AvailMem(MEMF_FAST)>bytes+1024UL*1024)buf=AllocMem(bytes,MEMF_FAST|MEMF_PUBLIC);if(buf)break;rows/=2;}
+   if(!buf){rows=1;bytes=(ULONG)tw*3;buf=AllocMem(bytes,MEMF_PUBLIC);}
+   if(buf){den=tw>1?tw-1:1;step=1023UL*256/den;rem=1023UL*256%den;
+    for(base=0;base<th;base+=rows){n=th-base;if(n>rows)n=rows;CurrentTime(&s1,&u1);
+     for(y=0;y<n;y++){fy=(ULONG)(base+y)*767*256/(th>1?th-1:1);iy=fy>>8;ay=fy&255;row=buf+(ULONG)y*tw*3;fx=err=0;
+      for(x=0;x<tw;x++){ix=fx>>8;ax=fx&255;p=art+3*(iy*1024+ix);q=p+(iy<767?3072:0);for(c=0;c<3;c++){v0=p[c]*(256-ax)+p[c+(ix<1023?3:0)]*ax;v1=q[c]*(256-ax)+q[c+(ix<1023?3:0)]*ax;*row++=(v0*(256-ay)+v1*ay+32768)>>16;}fx+=step;err+=rem;if(err>=den){fx++;err-=den;}}
+     }
+     CurrentTime(&s2,&u2);scale+=(s2-s1)*1000000UL+u2-u1;RGBWrite(w->RPort,buf,tw*3,tx,ty+base,tw,n);WaitBlit();CurrentTime(&s1,&u1);output+=(s1-s2)*1000000UL+u1-u2;
+    }ok=1;
+   }
+  }
+ }
+ if(!ok){Background(w,w->RPort);Pen(w->RPort,53);Say(w->RPort,331,220,"MAHJONG DELUXE");Say(w->RPort,303,450,"PRESS ANY KEY TO START");}
+ if(buf)FreeMem(buf,bytes);if(art)FreeMem(art,1024UL*768*3);
+ Logf("Splash: %d x %d native %d rows %d load %lu us scale %lu us output %lu us ok %d\n",tw,th,native,ok?rows:0,load,scale,output,ok);
+}
+/* Bounded Fast RAM cache; dimensions are invalidated by Layout. */
+#define GOLD_SIZE (384UL*48*7)   /* 16 x 7 cells of 24 x 48 */
+#define MENU_CACHE_LIMIT (2UL*1024*1024)
+#define MENU_RESERVE (1024UL*1024)
+struct MenuCacheEntry { char name[24]; int w,h; UBYTE *data; ULONG size,stamp; };
+static struct MenuCacheEntry menu_cache[22];
+static ULONG menu_cache_bytes,menu_stamp;
+static UBYTE *menu_comp;
+static int mcx,mcy,mcw,mch,mcfailed;
+static ULONG mcsize;
+static int last_timed=-1,last_set=-1,last_audio=-1,last_background=-1;
+/* While a round button is drawn: its top and height on screen and the width of the plain margin
+ * around its frame. Outside the frame the panel stays visible. Returns the columns to skip. */
+static int pill_y,pill_h=0,pill_edge;
+static int PillInset(int row){
+ int h=pill_h-2*pill_edge,r=h/2,d,k;
+ row-=pill_y+pill_edge;if(row<0||row>=h)return 16000;
+ d=row<r?r-row:row>=h-r?row-(h-r)+1:0;
+ for(k=0;k<r&&(r-k)*(r-k)+d*d>r*r+r;k++);
+ return k+pill_edge;
+}
+static void MenuWrite(struct RastPort *rp,UBYTE *p,int stride,int x,int y,int w,int h){int i,in;if(menu_comp){if(x<mcx||y<mcy||x+w>mcx+mcw||y+h>mcy+mch){mcfailed=1;return;}for(i=0;i<h;i++){in=pill_h?PillInset(y+i):0;if(2*in<w)memcpy(menu_comp+((ULONG)(y-mcy+i)*mcw+x+in-mcx)*3,p+(ULONG)i*stride+in*3,(w-2*in)*3);}}else{RGBWrite(rp,p,stride,x,y,w,h);WaitBlit();}}
+static void DropMenuEntry(int i){if(menu_cache[i].data){FreeMem(menu_cache[i].data,menu_cache[i].size);menu_cache_bytes-=menu_cache[i].size;menu_cache[i].data=NULL;}}
+static int MenuVictim(void){int i,v=-1;for(i=0;i<22;i++)if(menu_cache[i].data&&strcmp(menu_cache[i].name,"panel.rgb")&&(v<0||menu_cache[i].stamp<menu_cache[v].stamp))v=i;return v;}
+
+static UBYTE *menu_font=NULL,*menu_panel=NULL;
+static int menu_hits,menu_misses;
+static void FreeMenuCache(void){int i;WaitBlit();for(i=0;i<22;i++)if(menu_cache[i].data){FreeMem(menu_cache[i].data,menu_cache[i].size);menu_cache[i].data=NULL;}menu_cache_bytes=0;last_menu=-1;if(menu_font){FreeMem(menu_font,GOLD_SIZE);menu_font=NULL;}if(menu_panel){FreeMem(menu_panel,465UL*445*3);menu_panel=NULL;}}
+static UBYTE *MenuSource(const char *name,ULONG size,UBYTE **slot){UBYTE *p;if(*slot)return *slot;p=ReadAsset(name,size);if(p&&AvailMem(MEMF_FAST)>MENU_RESERVE)*slot=p;return p;}
+static int MenuArt(struct RastPort *rp,const char *name,int aw,int ah,int x,int y,int w,int h){
+ UBYTE *art,*buf,*row; int xx,yy,pw=sx(x+w)-sx(x),ph=sy(y+h)-sy(y),i,slot=-1,rows,base,keep=0; ULONG size,bytes,xstep,xrem,xden; char path[100];
+ if(!rtg||pw<=0||ph<=0||pw>16000)return 0;
+ for(i=0;i<22;i++){if(!menu_cache[i].data){if(slot<0)slot=i;continue;}if(menu_cache[i].w==pw&&menu_cache[i].h==ph&&!strcmp(menu_cache[i].name,name)){menu_hits++;menu_cache[i].stamp=++menu_stamp;MenuWrite(rp,menu_cache[i].data,pw*3,sx(x),sy(y),pw,ph);return 1;}}
+ menu_misses++;sprintf(path,"PROGDIR:assets/%s",name);art=ReadAsset(path,(ULONG)aw*ah*3);if(!art)return 0;
+ size=(ULONG)pw*ph*3;rows=ph;buf=NULL;
+ while(size<=MENU_CACHE_LIMIT&&(slot<0||size>MENU_CACHE_LIMIT-menu_cache_bytes)){i=MenuVictim();if(i<0)break;DropMenuEntry(i);slot=i;}
+ if(slot>=0&&size<=MENU_CACHE_LIMIT-menu_cache_bytes&&AvailMem(MEMF_FAST)>size+MENU_RESERVE){buf=AllocMem(size,MEMF_FAST|MEMF_PUBLIC);if(buf)keep=1;}
+ if(!buf){if(rows>32)rows=32;while(rows>0){buf=AllocMem((ULONG)pw*rows*3,MEMF_PUBLIC);if(buf)break;rows/=2;}}
+ if(!buf){FreeMem(art,(ULONG)aw*ah*3);return 0;}bytes=(ULONG)pw*rows*3;xden=pw>1?pw-1:1;xstep=(ULONG)(aw-1)*256/xden;xrem=(ULONG)(aw-1)*256%xden;
+ for(base=0;base<ph;base+=rows){int count=ph-base;if(count>rows)count=rows;
+ for(yy=base;yy<base+count;yy++){ULONG fy=(ULONG)yy*(ah-1)*256/(ph>1?ph-1:1),iy=fy>>8,ay=fy&255,fx=0,rem=0; UBYTE *src=art+iy*aw*3,*next=src+(iy<(ULONG)ah-1?aw*3:0);row=buf+(ULONG)(yy-base)*pw*3;for(xx=0;xx<pw;xx++){ULONG ix=fx>>8,ax=fx&255;int c,off=ix*3,dx=ix<(ULONG)aw-1?3:0;for(c=0;c<3;c++){ULONG a=src[off+c]*(256-ax)+src[off+dx+c]*ax,b=next[off+c]*(256-ax)+next[off+dx+c]*ax;row[3*xx+c]=(a*(256-ay)+b*ay+32768)>>16;}fx+=xstep;rem+=xrem;if(rem>=xden){rem-=xden;fx++;}}}
+ MenuWrite(rp,buf,pw*3,sx(x),sy(y)+base,pw,count);}
+ if(keep){strcpy(menu_cache[slot].name,name);menu_cache[slot].w=pw;menu_cache[slot].h=ph;menu_cache[slot].data=buf;menu_cache[slot].size=size;menu_cache[slot].stamp=++menu_stamp;menu_cache_bytes+=size;}else FreeMem(buf,bytes);
+ FreeMem(art,(ULONG)aw*ah*3);return 1;
+}
+/* Mean of the lettering mask over the source area of one screen pixel, so that thin strokes survive. */
+static int GoldAlpha(const UBYTE *cell,int x0,int x1,int y0,int y1){
+ int x,y,sum=0;
+ if(x1<=x0)x1=x0+1;if(y1<=y0)y1=y0+1;if(x1>24)x1=24;
+ for(y=y0;y<y1;y++)for(x=x0;x<x1;x++)sum+=cell[y*384+x];
+ return sum/((x1-x0)*(y1-y0));
+}
+static void GoldSay(struct RastPort *rp,int x,int y,const char *str){
+ UBYTE *font,*row,*panel,*block,*scaledpanel=NULL; int pi,pstride=0; int n=strlen(str),w=n*10,h=20,pw,ph,xx,yy,c,gx,gy,k,alpha,px,py,ch,off; ULONG fx,fy,ax,ay,a,b; int gold[3];
+ if(!n)return;if(w>420)w=420;if(x+w>600)x=600-w;if(x<155)x=155;
+ pw=sx(x+w)-sx(x);ph=sy(y)-sy(y-h);if(!rtg||pw<=0||ph<=0)return;
+ font=MenuSource("PROGDIR:assets/goldfont.mask",GOLD_SIZE,&menu_font);panel=MenuSource("PROGDIR:assets/panel.rgb",465UL*445*3,&menu_panel);block=AllocMem((ULONG)pw*ph*3,MEMF_PUBLIC);row=block?block:AllocMem((ULONG)pw*3,MEMF_PUBLIC);
+ for(pi=0;pi<22;pi++)if(menu_cache[pi].data&&!strcmp(menu_cache[pi].name,"panel.rgb")&&menu_cache[pi].w==sx(613)-sx(148)&&menu_cache[pi].h==sy(503)-sy(58)){scaledpanel=menu_cache[pi].data;pstride=menu_cache[pi].w*3;break;}
+ if(font&&panel&&row){for(yy=0;yy<ph;yy++){if(block)row=block+(ULONG)yy*pw*3;gy=yy*48/ph;gold[0]=255;gold[1]=235-gy;gold[2]=140-gy;for(xx=0;xx<pw;xx++){
+ k=xx*n*24/pw;c=Glyph(str[k/24]);gx=k%24;alpha=GoldAlpha(font+(c/16*48)*384UL+(c%16)*24,gx,gx+(xx+1)*n*24/pw-k,gy,(yy+1)*48/ph);
+ if(scaledpanel){UBYTE *bg=scaledpanel+(ULONG)(sy(y-h)+yy-sy(58))*pstride+3*(sx(x)+xx-sx(148));for(ch=0;ch<3;ch++)row[xx*3+ch]=(bg[ch]*(255-alpha)+gold[ch]*alpha+127)/255;continue;}
+ fx=(ULONG)(sx(x)+xx-sx(148))*464*256/(sx(613)-sx(148)-1);fy=(ULONG)(sy(y-h)+yy-sy(58))*444*256/(sy(503)-sy(58)-1);px=fx>>8;py=fy>>8;ax=fx&255;ay=fy&255;if(px>463){px=463;ax=255;}if(py>443){py=443;ay=255;}off=(py*465+px)*3;
+ for(ch=0;ch<3;ch++){a=panel[off+ch]*(256-ax)+panel[off+3+ch]*ax;b=panel[off+1395+ch]*(256-ax)+panel[off+1398+ch]*ax;row[xx*3+ch]=(((a*(256-ay)+b*ay+32768)>>16)*(255-alpha)+gold[ch]*alpha+127)/255;}}
+ if(!block){MenuWrite(rp,row,pw*3,sx(x),sy(y-h)+yy,pw,1);}}if(block){MenuWrite(rp,block,pw*3,sx(x),sy(y-h),pw,ph);}}
+ if(menu_comp&&(!font||!panel||!row))mcfailed=1;
+ if(block)FreeMem(block,(ULONG)pw*ph*3);else if(row)FreeMem(row,(ULONG)pw*3);if(panel&&panel!=menu_panel)FreeMem(panel,465UL*445*3);if(font&&font!=menu_font)FreeMem(font,GOLD_SIZE);
+}
+/* Buttons are pictures: assets/mbN.rgb in English, assets/mdN.rgb in German (tools/menu_buttons.py). */
+static const char *const button_text[][2]={
+ {"BACK","ZURÜCK"},{"CLASSIC BLUE","KLASSISCH BLAU"},{"JADE CLASSIC","KLASSISCH JADE"},{"CLASSIC LILAC","KLASSISCH LILA"},
+ {"WINDOW MODE","FENSTER"},{"FULLSCREEN","VOLLBILD"},{"YES - EXIT","JA - BEENDEN"},{"EASY","LEICHT"},{"MEDIUM","MITTEL"},{"HARD","SCHWER"},
+ {"PREVIOUS","VORIGE"},{"NEXT","NÄCHSTE"},{"RELAX","ENTSPANNT"},{"TIMED","AUF ZEIT"},{"GAME SETTINGS","SPIELOPTIONEN"},
+ {"PLAY","SPIELEN"},{"OPTIONS","OPTIONEN"},{"HIGHSCORES","BESTENLISTE"},{"HELP","HILFE"},{"CREDITS","MITWIRKENDE"},{"EXIT","BEENDEN"},
+ {"NEXT LEVEL","NÄCHSTES LEVEL"},{"REPLAY LEVEL","LEVEL WIEDERHOLEN"},{"MAIN MENU","HAUPTMENÜ"},{"SCREEN MODE","BILDSCHIRMMODUS"},
+ {"MUSIC: ON","MUSIK: AN"},{"MUSIC: OFF","MUSIK: AUS"},{"SOUND: ON","EFFEKTE: AN"},{"SOUND: OFF","EFFEKTE: AUS"},
+ {"KOI POND","KOI-TEICH"},{"RIVER VALLEY","FLUSSTAL"},{"STONE GARDEN","STEINGARTEN"},{"OLD SHRINE","ALTER SCHREIN"},{"FOX PRIESTESS","FUCHSPRIESTERIN"},
+ {"CONTINUE","FORTSETZEN"},{"CHOOSE LEVEL","LEVEL WÄHLEN"},{"LANGUAGE: ENGLISH","SPRACHE: DEUTSCH"}};
+#define BUTTONS ((int)(sizeof button_text/sizeof button_text[0]))
+/* label is the English text; ph is the height of the picture where it differs from 2*h. */
+static void MenuButtonAs(struct RastPort *rp,int x,int y,int w,int h,int ph,const char *label){
+ int i,ok; char name[24];
+ for(i=0;i<BUTTONS;i++)if(!strcmp(label,button_text[i][0])){
+  sprintf(name,"m%c%d.rgb",german?'d':'b',i);pill_y=sy(y);pill_h=sy(y+h)-pill_y;pill_edge=(pill_h*2+ph/2)/ph;ok=MenuArt(rp,name,w*2,ph,x,y,w,h);pill_h=0;
+  if(ok)return;
+  label=button_text[i][german];break;
+ }
+ if(menu_comp){mcfailed=1;return;}
+ Pen(rp,53);Fill(rp,x+3,y,x+w-4,y+h-1);Fill(rp,x,y+3,x+w-1,y+h-4);
+ Pen(rp,52);Fill(rp,x+3,y+3,x+w-4,y+h-4);Pen(rp,51);M(rp,x+4,y+3);D(rp,x+w-5,y+3);Pen(rp,53);Say(rp,x+(w-7*strlen(label))/2,y+h/2+4,label);
+}
+static void MenuButton(struct RastPort *rp,int x,int y,int w,int h,const char *label){MenuButtonAs(rp,x,y,w,h,h*2,label);}
+/* Three fanned out tiles of the current set (as on the title screen) and the set's button. */
+static void TileSetChoice(struct RastPort *rp){
+ char name[24];
+ sprintf(name,"preview%d.rgb",tileset+1);MenuArt(rp,name,350,196,200,113,175,98);
+ MenuButton(rp,200,216,175,40,tileset==0?"CLASSIC BLUE":tileset==1?"JADE CLASSIC":"CLASSIC LILAC");
+}
+/* Small picture of the current background and its button, right of the tile set. */
+static void BackgroundChoice(struct RastPort *rp){
+ char name[24]; int n=rgb?background:0;
+ sprintf(name,"scene%d.rgb",n+1);MenuArt(rp,name,266,196,406,113,133,98);
+ MenuButton(rp,385,216,175,40,background_name[n]);
+}
+static void AudioButtons(struct RastPort *rp){
+ MenuButton(rp,200,264,175,40,music_on?"MUSIC: ON":"MUSIC: OFF");MenuButton(rp,385,264,175,40,sound_on?"SOUND: ON":"SOUND: OFF");
+}
+/* Main menu: entry i with its text, menu code, top and height. An unfinished game adds one entry. */
+#define MENU_CONTINUE 141
+#define MENU_LEVELS 142
+#define MENU_LANGUAGE 140
+static int MainEntry(int i,const char **name,int *code,int *y,int *h){
+ static const char *const names[]={"CONTINUE","PLAY","CHOOSE LEVEL","OPTIONS","HIGHSCORES","HELP","CREDITS","EXIT"};
+ static const int codes[]={MENU_CONTINUE,128,MENU_LEVELS,129,130,131,132,133};
+ int k=resume_level?i:i+1;
+ if(k>=8)return 0;
+ *name=names[k];*code=codes[k];
+ if(resume_level){*y=102+i*47;*h=42;}else{*y=106+i*55;*h=45;}
+ return 1;
+}
+/* Level selection: 4 x 3 small pictures of the layouts. */
+#define CHOOSE_COLS 4
+#define CHOOSE_ROWS 3
+#define CHOOSE_CELLS (CHOOSE_COLS*CHOOSE_ROWS)
+#define CHOOSE_PREV 143
+#define CHOOSE_NEXT 144
+#define CHOOSE_GROUP 145
+#define CHOOSE_CELL 150
+static int choose_group=0,choose_page=0;
+static int ChoosePages(void){return (group_count[choose_group]+CHOOSE_CELLS-1)/CHOOSE_CELLS;}
+static void ChooseCurrent(void){choose_group=Group(current_level);choose_page=(current_level-group_first[choose_group])/CHOOSE_CELLS;}
+static void ChooseTurn(int d){int n=ChoosePages();choose_page=(choose_page+d+n)%n;}
+/* Level shown in a cell, 0 if the cell is empty. */
+static int ChooseLevel(int cell){int i=choose_page*CHOOSE_CELLS+cell;return i<group_count[choose_group]?group_first[choose_group]+i:0;}
+static void ChooseBox(int cell,int *x,int *y){*x=182+cell%CHOOSE_COLS*100;*y=140+cell/CHOOSE_COLS*86;}
+static UBYTE *pic; static int pic_w,pic_h;
+static void PicBox(int x0,int y0,int x1,int y1,int r,int g,int b){
+ int x,y;UBYTE *p;
+ if(x0<0)x0=0;if(y0<0)y0=0;if(x1>pic_w)x1=pic_w;if(y1>pic_h)y1=pic_h;
+ for(y=y0;y<y1;y++)for(p=pic+3*((ULONG)y*pic_w+x0),x=x0;x<x1;x++){*p++=r;*p++=g;*p++=b;}
+}
+/* Layout seen from above, higher layers brighter; tick = solved, bright frame = current level. */
+static void LevelPicture(struct RastPort *rp,int level,int x,int y,int w,int h){
+ const unsigned char (*xyz)[3]; int i,k,z,n=MahjongGeometry(level,&xyz),mx=0,my=0,mz=0,t,lift,u,v,bx,by,x0,y0,x1,y1,c; ULONG size;
+ pic_w=sx(x+w)-sx(x);pic_h=sy(y+h)-sy(y);
+ if(!rtg||pic_w<16||pic_h<16)return;
+ size=(ULONG)pic_w*pic_h*3;
+ if(!(pic=AllocMem(size,MEMF_PUBLIC))){if(menu_comp)mcfailed=1;return;}
+ t=pic_w/64;if(t<1)t=1;lift=pic_w/90;if(lift<1)lift=1;
+ if(level==current_level)PicBox(0,0,pic_w,pic_h,255,224,121);else PicBox(0,0,pic_w,pic_h,128,90,34);
+ PicBox(t,t,pic_w-t,pic_h-t,6,28,20);
+ for(i=0;i<n;i++){if(xyz[i][0]>mx)mx=xyz[i][0];if(xyz[i][1]>my)my=xyz[i][1];if(xyz[i][2]>mz)mz=xyz[i][2];}
+ mx+=2;my+=2;
+ u=(long)(pic_w-6*t-mz*lift)*256/mx;v=(long)(pic_h-6*t-mz*lift)*256/my;if(v<u)u=v;if(u>pic_w*256/22)u=pic_w*256/22;
+ bx=(pic_w-((long)mx*u>>8)-mz*lift)/2;by=(pic_h-((long)my*u>>8)-mz*lift)/2+mz*lift;
+ for(z=0;z<=mz;z++)for(i=0;i<n;i++)if(xyz[i][2]==z){
+  x0=bx+((long)xyz[i][0]*u>>8)+z*lift;x1=bx+((long)(xyz[i][0]+2)*u>>8)+z*lift;
+  y0=by+((long)xyz[i][1]*u>>8)-z*lift;y1=by+((long)(xyz[i][1]+2)*u>>8)-z*lift;
+  c=175+z*20;if(c>255)c=255;
+  PicBox(x0,y0,x1,y1,c/3,c*3/8,c/4);PicBox(x0,y0,x1-1,y1-1,c,c*31/32,c*13/16);
+ }
+ if(solved[level-1]){
+  n=pic_h/4;bx=pic_w-t-n-n/2-2;by=pic_h-t-n/3-3;
+  for(k=2;k>=0;k-=2)for(i=0;i<=n+n/2;i++){
+   x0=bx+i;y0=i<n/2?by-n/2+i:by-(i-n/2);
+   if(k)PicBox(x0-k,y0-k-n/4,x0+n/4+k,y0+k+1,0,24,10);else PicBox(x0,y0-n/4,x0+n/4,y0+1,96,236,120);
+  }
+ }
+ MenuWrite(rp,pic,pic_w*3,sx(x),sy(y),pic_w,pic_h);FreeMem(pic,size);pic=NULL;
+}
+static const char *GroupName(int g){return g==0?T("EASY","LEICHT"):g==1?T("MEDIUM","MITTEL"):T("HARD","SCHWER");}
+static void GoldCenter(struct RastPort *,int,const char *);
+static void DrawChooser(struct RastPort *rp){
+ static const char *const tab[]={"EASY","MEDIUM","HARD"}; char line[48]; int i,j,x,y,l;
+ for(i=0;i<3;i++)MenuButtonAs(rp,180+i*137,96,125,36,80,tab[i]);
+ for(j=0;j<CHOOSE_ROWS;j++){
+  line[0]=0;
+  for(i=0;i<CHOOSE_COLS;i++){
+   l=ChooseLevel(j*CHOOSE_COLS+i);if(!l)break;
+   ChooseBox(j*CHOOSE_COLS+i,&x,&y);LevelPicture(rp,l,x,y,96,62);
+   sprintf(line+strlen(line),"   %03d    ",l);
+  }
+  if(line[0])GoldSay(rp,183,224+j*86,line);
+ }
+ MenuButtonAs(rp,180,403,125,40,90,"PREVIOUS");MenuButtonAs(rp,454,403,125,40,90,"NEXT");
+ sprintf(line,"%s %d/%d",GroupName(choose_group),choose_page+1,ChoosePages());GoldCenter(rp,433,line);
+}
+/* Panel, buttons and headings share the centre line x=380. */
+static void GoldCenter(struct RastPort *rp,int y,const char *str){GoldSay(rp,380-5*(int)strlen(str),y,str);}
+/* Fixed lengths: a new text covers the old one. */
+static const char *ModeText(void){return timed?T("MODE: TIMED","MODUS: AUF ZEIT "):T("MODE: RELAX","MODUS: ENTSPANNT");}
+static void DrawTitleContent(struct Window *w,int full){
+ struct RastPort *rp=w->RPort;char line[80];int i;
+ if(splash){DrawSplash(w);return;}
+
+ if(!menu_comp){Background(w,rp);Pen(rp,53);Fill(rp,145,55,615,505);Pen(rp,48);Fill(rp,148,58,612,502);}Pen(rp,53);
+ if(!MenuArt(rp,"panel.rgb",465,445,148,58,465,445)&&menu_comp){mcfailed=1;return;}GoldCenter(rp,90,"MAHJONG DELUXE");
+ if(menu_page==7){
+  GoldCenter(rp,130,T("LEVEL COMPLETE","GESCHAFFT!"));sprintf(line,T("LEVEL %03d COMPLETED","LEVEL %03d ABGERÄUMT"),current_level);GoldCenter(rp,165,line);
+  if(current_level==LEVEL_COUNT)GoldCenter(rp,195,T("FINAL LEVEL - CONGRATULATIONS!","LETZTES LEVEL - GLÜCKWUNSCH!"));
+  if(timed){sprintf(line,T("SCORE: %lu","PUNKTE: %lu"),score);GoldCenter(rp,220,line);sprintf(line,T("TIME BONUS: %lu","ZEITBONUS: %lu"),elapsed);GoldCenter(rp,245,line);}
+  if(save_error)GoldCenter(rp,270,T("SAVE FAILED","SPEICHERN FEHLGESCHLAGEN"));
+  if(current_level<LEVEL_COUNT)MenuButton(rp,230,285,300,45,"NEXT LEVEL");MenuButton(rp,230,350,300,45,"REPLAY LEVEL");MenuButton(rp,230,415,300,45,"MAIN MENU");return;
+ }
+ if(menu_page==1){
+  GoldCenter(rp,125,T("GAME SETTINGS","SPIELOPTIONEN"));
+  MenuButton(rp,180,230,190,45,"RELAX");MenuButton(rp,390,230,189,45,"TIMED");GoldCenter(rp,300,ModeText());MenuButton(rp,230,450,300,35,"BACK");return;
+ }
+ if(menu_page==0){
+  const char *name; int code,y,h;
+  for(i=0;MainEntry(i,&name,&code,&y,&h);i++)MenuButtonAs(rp,230,y,300,h,90,name);
+  if(resume_level){sprintf(line,T("LEVEL %03d - %d TILES LEFT","LEVEL %03d - NOCH %d STEINE"),resume_level,resume_tiles);GoldCenter(rp,499,line);}
+ }
+ else {MenuButton(rp,230,450,300,35,"BACK");Pen(rp,53);
+ if(menu_page==2){GoldCenter(rp,112,T("OPTIONS","OPTIONEN"));TileSetChoice(rp);BackgroundChoice(rp);AudioButtons(rp);if(!aga||CyberGfxBase){MenuButton(rp,200,312,175,40,maximized?"WINDOW MODE":"FULLSCREEN");MenuButton(rp,385,312,175,40,"SCREEN MODE");}
+  if(aga)strcpy(line,T("RESOLUTION: 640 X 512 X 8 - AGA","AUFLÖSUNG: 640 X 512 X 8 - AGA"));else if(pref_mode==INVALID_ID)strcpy(line,T("RESOLUTION: AS DESKTOP","AUFLÖSUNG: WIE WORKBENCH"));else sprintf(line,T("RESOLUTION: %lu X %lu X %lu","AUFLÖSUNG: %lu X %lu X %lu"),pref_mw,pref_mh,pref_md);
+  GoldCenter(rp,378,line);MenuButton(rp,200,392,175,40,"GAME SETTINGS");MenuButton(rp,385,392,175,40,"LANGUAGE: ENGLISH");}
+ if(menu_page==3){GoldCenter(rp,130,T("HIGHSCORES","BESTENLISTE"));for(i=0;i<3;i++){int j,top=group_first[i]-1,end=top+group_count[i];for(j=top+1;j<end;j++)if(best[j]>best[top])top=j;sprintf(line,"%s: %lu (LEVEL %03d)",GroupName(i),best[top],top+1);GoldSay(rp,245,180+i*55,line);}}
+ if(menu_page==4){
+  GoldCenter(rp,130,T("HELP","HILFE"));
+  GoldSay(rp,225,180,T("REMOVE TWO MATCHING FREE TILES.","ZWEI GLEICHE FREIE STEINE ABRÄUMEN."));
+  GoldSay(rp,225,220,T("H HINT   U UNDO   S SHUFFLE","H TIPP   U ZURÜCK   S MISCHEN"));
+  GoldSay(rp,225,260,T("F FULLSCREEN   K SOUND","F VOLLBILD   K EFFEKTE"));
+  GoldSay(rp,225,300,T("IN GAME: M MUSIC   B BACKGROUND","IM SPIEL: M MUSIK   B HINTERGRUND"));
+  GoldSay(rp,225,340,T("IN MENU: J MUSIC   M SCREEN MODE","IM MENÜ: J MUSIK   M BILDSCHIRM"));
+  GoldSay(rp,225,380,T("ESC SAVES THE GAME FOR LATER.","ESC SPEICHERT DAS SPIEL FÜR SPÄTER."));
+  GoldSay(rp,225,420,T("CTRL+A GRAPHICS CARD OR AGA SCREEN","STRG+A GRAFIKKARTE ODER AGA-SCHIRM"));
+ }
+ if(menu_page==5){
+  GoldCenter(rp,130,T("CREDITS","MITWIRKENDE"));GoldCenter(rp,180,"MAHJONG DELUXE - AMIGA EDITION");GoldCenter(rp,220,"CODE: GPL-3.0-OR-LATER");
+  GoldCenter(rp,260,T("ORIGINAL ART: CC BY-SA 4.0","GRAFIK: CC BY-SA 4.0"));GoldCenter(rp,320,"VERSION 1.0");
+  GoldCenter(rp,380,T("SOUND PLAYER: PFPLAYER BY FOXMAN","SOUNDPLAYER: PFPLAYER VON FOXMAN"));
+ }
+ if(menu_page==6){GoldCenter(rp,160,T("QUIT MAHJONG DELUXE?","MAHJONG DELUXE BEENDEN?"));MenuButton(rp,230,230,300,45,"YES - EXIT");}
+ if(menu_page==8)DrawChooser(rp);}
+}
+static void DrawTitleMode(struct Window *w,int full){
+ ULONG sec0,us0,sec1,us1;char line[80];int composed=0,dirty=0;struct RastPort *rp=w->RPort;
+ CurrentTime(&sec0,&us0);menu_hits=menu_misses=0;
+ if(!full&&!splash&&rtg&&last_menu==menu_page){
+ if(menu_page==1){if(last_timed!=timed)GoldCenter(rp,300,ModeText());dirty=1;}
+ else if(menu_page==2){if(last_set!=tileset){TileSetChoice(rp);dirty=1;}if(last_background!=background){BackgroundChoice(rp);dirty=1;}if(last_audio!=music_on*2+sound_on){AudioButtons(rp);dirty=1;}}}
+ if(!dirty&&!splash&&rtg){mcx=sx(148);mcy=sy(58);mcw=sx(613)-mcx;mch=sy(503)-mcy;mcsize=(ULONG)mcw*mch*3;
+ if(mcw>0&&mch>0&&mcsize<=2UL*1024*1024&&AvailMem(MEMF_FAST)>mcsize+MENU_RESERVE)menu_comp=AllocMem(mcsize,MEMF_FAST|MEMF_PUBLIC);
+ if(menu_comp){UBYTE *p;mcfailed=0;DrawTitleContent(w,full);p=menu_comp;menu_comp=NULL;if(!mcfailed){if(last_menu<0){Background(w,rp);Pen(rp,53);Fill(rp,145,55,615,505);}RGBWrite(rp,p,mcw*3,mcx,mcy,mcw,mch);WaitBlit();composed=1;}FreeMem(p,mcsize);}}
+ if(!dirty&&!composed)DrawTitleContent(w,full);
+ last_menu=(composed||dirty)?menu_page:-1;last_timed=timed;last_set=tileset;last_background=background;last_audio=music_on*2+sound_on;
+ CurrentTime(&sec1,&us1);Logf("Menu page %d: hits %d misses %d cache %lu bytes, composed %d dirty %d, elapsed %lu us\n",menu_page,menu_hits,menu_misses,menu_cache_bytes,composed,dirty,(sec1-sec0)*1000000UL+us1-us0);
+}
+static void DrawTitle(struct Window *w){DrawTitleMode(w,1);}
+static int MenuHit(int x,int y){
+ if(menu_page==7){if(x>=230&&x<530){if(y>=285&&y<330&&current_level<LEVEL_COUNT)return 137;if(y>=350&&y<395)return 138;if(y>=415&&y<460)return 139;}return 0;}
+ if(menu_page==0){const char *name;int i,code,top,h;if(x>=230&&x<530)for(i=0;MainEntry(i,&name,&code,&top,&h);i++)if(y>=top&&y<top+h)return code;return 0;}
+ if(menu_page==8){
+  int i,cx,cy;
+  if(y>=96&&y<132)for(i=0;i<3;i++)if(x>=180+i*137&&x<305+i*137)return CHOOSE_GROUP+i;
+  if(y>=403&&y<443){if(x>=180&&x<305)return CHOOSE_PREV;if(x>=454&&x<579)return CHOOSE_NEXT;}
+  for(i=0;i<CHOOSE_CELLS;i++){ChooseBox(i,&cx,&cy);if(x>=cx&&x<cx+96&&y>=cy&&y<cy+84&&ChooseLevel(i))return CHOOSE_CELL+i;}
+ }
+ if(menu_page!=1){if(x>=230&&x<530&&y>=450&&y<485)return 134;if(menu_page==2&&x>=200&&x<560){if(y>=113&&y<256)return x<375?'g':x>=385?'b':0;if(y>=264&&y<304)return x<375?'j':x>=385?'k':0;if(y>=312&&y<352&&(!aga||CyberGfxBase))return x<375?'f':x>=385?'m':0;if(y>=392&&y<432)return x<375?136:x>=385?MENU_LANGUAGE:0;}if(menu_page==6&&x>=230&&x<530&&y>=230&&y<275)return 135;return 0;}
+ if(x>=230&&x<530&&y>=450&&y<485)return 134;
+ if(y>=230&&y<275){if(x>=180&&x<370)return 'a';if(x>=390&&x<579)return 'b';}
+
+ return 0;
+}
+/* Update only the HUD, never the tiles, on clock ticks. */
+/* Compose each HUD region offscreen; publish once, without touching tiles. */
+#include "gameplay_ui.h"
+static UBYTE *hud_buf;
+static int hud_w,hud_h;
+static void HudPixel(int x,int y,int r,int g,int b){UBYTE *p;if(x<0||y<0||x>=hud_w||y>=hud_h)return;p=hud_buf+3*((ULONG)y*hud_w+x);p[0]=r;p[1]=g;p[2]=b;}
+static void HudBox(int x,int y,int w,int h,int button){int i,j,k;for(j=0;j<h;j++)for(i=0;i<w;i++){UBYTE *p=(UBYTE *)hud_marble+3*(((y+j)&127)*128+((x+i)&127));k=i==0||j==0||i==w-1||j==h-1?1:i==1||j==1?2:0;if(k==1)HudPixel(x+i,y+j,151,111,53);else if(k==2)HudPixel(x+i,y+j,239,204,127);else HudPixel(x+i,y+j,p[0]+(button?24:0),p[1]+(button?15:0),p[2]+(button?28:0));}}
+static void HudText(int x,int y,const char *s,int step){int i,j,c,a,k;UBYTE *p;while(*s&&x+step<=hud_w){c=Glyph(*s++);for(j=0;j<17;j++)for(i=0;i<step;i++){if(x+i<0||y+j<0||y+j>=hud_h)continue;a=hud_font[c*170+j*10+i*10/step];if(!a)continue;p=hud_buf+3*((ULONG)(y+j)*hud_w+x+i);for(k=0;k<3;k++)p[k]=(p[k]*(255-a)+(k==0?255:k==1?225-j:155-j)*a+127)/255;}x+=step;}}
+static int HudBegin(int w,int h){hud_w=w;hud_h=h;hud_buf=AllocMem((ULONG)w*h*3,MEMF_FAST|MEMF_PUBLIC);if(!hud_buf)return 0;HudBox(0,0,w,h,0);return 1;}
+/* One line of the HUD at its size on screen. A column that is left out leaves its brighter
+ * parts to its neighbour, so that the thin strokes of the letters survive; the same goes for
+ * lines that are left out (merge). */
+static void HudRow(UBYTE *dst,const UBYTE *src,int pw,int merge){
+ int i,k,acc=0; const UBYTE *next;
+ for(i=0;i<pw;i++,dst+=3){
+  if(merge){for(k=0;k<3;k++)if(src[k]>dst[k])dst[k]=src[k];}
+  else{dst[0]=src[0];dst[1]=src[1];dst[2]=src[2];}
+  next=src;acc+=hud_w;while(acc>=pw){acc-=pw;next+=3;}
+  while((src+=3)<next)for(k=0;k<3;k++)if(src[k]>dst[k])dst[k]=src[k];
+  src=next;
+ }
+}
+static int HudEnd(struct RastPort *rp,int x,int y){int pw=sx(x+hud_w)-sx(x),ph=sy(y+hud_h)-sy(y),j,yy,end,last=-1;UBYTE *out,*dst,*src;ULONG size;if(pw<=0||ph<=0||pw>21845){FreeMem(hud_buf,(ULONG)hud_w*hud_h*3);return 0;}size=(ULONG)pw*ph*3;out=AllocMem(size,MEMF_FAST|MEMF_PUBLIC);if(!out){FreeMem(hud_buf,(ULONG)hud_w*hud_h*3);return 0;}for(j=0;j<ph;j++){yy=(long)j*hud_h/ph;src=hud_buf+(ULONG)yy*hud_w*3;dst=out+(ULONG)j*pw*3;if(yy==last){memcpy(dst,dst-pw*3,pw*3);continue;}last=yy;HudRow(dst,src,pw,0);end=(long)(j+1)*hud_h/ph;while(++yy<end)HudRow(dst,src+=hud_w*3,pw,1);}RGBWrite(rp,out,pw*3,sx(x),sy(y),pw,ph);WaitBlit();FreeMem(out,size);FreeMem(hud_buf,(ULONG)hud_w*hud_h*3);return 1;}
+static void HudLine(struct RastPort *rp,int y,const char *line){if(rtg&&HudBegin(744,39)){HudText(16,10,line,10);if(HudEnd(rp,8,y))return;}Pen(rp,48);Fill(rp,8,y,751,y+38);Pen(rp,50);Say(rp,24,y+24,line);}
+static void DrawHeader(struct RastPort *rp){char line[100];LevelInfo info;MahjongGetLevelInfo(current_level,&info);sprintf(line,T("LEVEL %03d     %s     PAIRS LEFT: %d","LEVEL %03d     %s     NOCH %d PAARE"),current_level,GroupName(info.difficulty),MahjongRemaining(tiles)/2);HudLine(rp,22,line);}
+static void DrawMode(struct RastPort *rp){char line[100];if(timed)sprintf(line,T("TIME: %lu:%02lu     SCORE: %lu     SHUFFLE: %d/5","ZEIT: %lu:%02lu     PUNKTE: %lu     MISCHEN: %d/5"),elapsed/60,elapsed%60,score,5-shuffles);else strcpy(line,T("RELAX MODE - NO TIME OR SCORE","ENTSPANNT - OHNE ZEIT UND PUNKTE"));HudLine(rp,61,line);}
+static void DrawClock(struct Window *w){DrawMode(w->RPort);}
+static void HudCenter(int x,int w,int y,const char *t){HudText(x+(w-10*(int)strlen(t))/2,y,t,10);}
+static void DrawNoMoves(struct RastPort *rp){
+ const char *head=T("NO MORE MOVES","KEIN ZUG MEHR"),*limit=T("SHUFFLE LIMIT REACHED","KEIN MISCHEN MEHR FREI"),*keys=T("U: UNDO   R: RESTART","U: ZURÜCK   R: NEU STARTEN"),*none=T("NO MATCHING FREE TILES AVAILABLE","KEINE GLEICHEN STEINE SIND FREI"),*mix=T("SHUFFLE","MISCHEN");
+ int locked=timed&&shuffles>=5;
+ if(!no_moves||expired||finished)return;
+ if(rtg&&HudBegin(391,181)){
+  HudCenter(0,391,20,head);
+  if(locked){HudCenter(0,391,55,limit);HudCenter(0,391,85,keys);}else{HudCenter(0,391,55,none);HudBox(45,100,300,45,1);HudCenter(45,300,113,mix);}
+  if(HudEnd(rp,185,185))return;
+ }
+ Pen(rp,48);Fill(rp,185,185,575,365);Pen(rp,53);Say(rp,335,220,head);
+ if(locked){Say(rp,275,250,limit);Say(rp,255,280,keys);}else{Say(rp,250,250,none);Button(rp,230,285,300,45,mix,1);}
+}
+static void DrawStatusRP(struct RastPort *rp){int i;const char *labels[]={T("H HINT","H TIPP"),T("U UNDO","U ZURÜCK"),T("S SHUFFLE","S MISCHEN"),T("ESC MENU","ESC MENÜ")};if(rtg&&HudBegin(744,27)){HudText(8,5,status,8);for(i=0;i<4;i++){HudBox(390+i*87,2,85,23,1);HudText(390+i*87+(85-strlen(labels[i])*9)/2,5,labels[i],9);}if(HudEnd(rp,8,522)){DrawNoMoves(rp);return;}}Pen(rp,48);Fill(rp,8,522,751,548);Pen(rp,50);Say(rp,16,540,status);for(i=0;i<4;i++)Button(rp,398+i*87,524,85,23,labels[i],0);DrawNoMoves(rp);}
+static void DrawStatus(struct Window *w){DrawStatusRP(w->RPort);}
+static void HintOutline(struct RastPort *rp,int i){
+ int x,y,a,b,c,d,k;
+ if(i<0||i>=TILE_COUNT||tiles[i].removed)return;
+ x=tilex(i);y=tiley(i);tx0=x;ty0=y;tile_transform=1;
+ a=sx(x);b=sy(y);c=sx(x+30)-1;d=sy(y+33)-1;tile_transform=0;
+ if(c-a<8||d-b<8)return;
+ SetDrMd(rp,JAM1);
+ for(k=0;k<4;k++){
+   Pen(rp,k==0?55:53);
+   Move(rp,a+k,b+k);Draw(rp,c-k,b+k);Draw(rp,c-k,d-k);Draw(rp,a+k,d-k);Draw(rp,a+k,b+k);
+ }
+}
+static int DirtyBoardRegion(struct Window *w,int oldsel,int olda,int oldb,int hit,int single);
+/* Compose the whole board off screen; with little contiguous memory in up to 32 horizontal bands. */
+static int band_t,band_b;
+static int ComposeBoard(struct Window *w){
+ int n,i;
+ for(n=1;n<=32;n*=2){
+  for(i=0;i<n;i++){band_t=(long)sh*i/n;band_b=(long)sh*(i+1)/n;if(!DirtyBoardRegion(w,-1,-1,-1,-1,-2))break;}
+  if(i==n){if(n>1)Logf("Board composed in %d bands\n",n);return 1;}
+  if(!rtg||!rgb||!atlas||frame)return 0;
+  if(n==1)FreeMenuCache();
+ }
+ Log("Board composition failed; direct drawing");return 0;
+}
+static void DrawBoard(struct Window *w)
+{
+    struct RastPort *rp=frame?&frame_rp:w->RPort;
+    int i,z,rem=MahjongRemaining(tiles);
+    char line[100]; LevelInfo info;
+    MahjongGetLevelInfo(current_level,&info);
+    int composed;
+    composed=ComposeBoard(w); if(!composed) Background(w,rp); else { Pen(rp,48); if(oy>w->BorderTop)RectFill(rp,w->BorderLeft,w->BorderTop,w->Width-w->BorderRight-1,oy-1); if(oy+sh<w->Height-w->BorderBottom)RectFill(rp,w->BorderLeft,oy+sh,w->Width-w->BorderRight-1,w->Height-w->BorderBottom-1); if(ox>w->BorderLeft)RectFill(rp,w->BorderLeft,oy,ox-1,oy+sh-1); if(ox+sw<w->Width-w->BorderRight)RectFill(rp,ox+sw,oy,w->Width-w->BorderRight-1,oy+sh-1); } DrawHeader(rp); DrawMode(rp);
+    if(!composed)for(z=0;z<32;z++) for(i=0;i<TILE_COUNT;i++) if(!tiles[i].removed && tiles[i].layer==z) DrawTile(rp,i,i==selected);
+    if(composed)HintOutline(rp,selected);
+    HintOutline(rp,hint_a);HintOutline(rp,hint_b);
+    DrawStatusRP(rp);
+    if(frame){
+        int x=w->BorderLeft,y=w->BorderTop;
+        BltBitMapRastPort(frame,x,y,w->RPort,x,y,w->Width-x-w->BorderRight,w->Height-y-w->BorderBottom,0xc0);
+        WaitBlit();
+    }
+}
+/* Compose changed tile rectangle in Fast RAM, then publish in one RGB write.
+ * No RTG bitmap allocation or per-scanline display updates on mouse clicks. */
+static ULONG fullscreen_scratch[256UL*256*3/4];
+static int DirtyBoardRegion(struct Window *w,int oldsel,int olda,int oldb,int hit,int single){
+ int ids[7],i,z,x,y,l=sw,r=0,t=sh,b=0,px,py,ww,hh,xx,yy,a,c,d,e;
+ int width,height,stride; ULONG bytes; UBYTE *buf,*src,*dst; char line[100]; LevelInfo info;
+ if(!rtg||!rgb||!atlas||frame)return 0;
+ ids[0]=oldsel;ids[1]=olda;ids[2]=oldb;ids[3]=hit;ids[4]=selected;ids[5]=hint_a;ids[6]=hint_b;
+ for(i=0;i<7;i++){int j=ids[i];if(single>=0 && i!=single)continue;if(j<0||j>=TILE_COUNT)continue;
+ x=tilex(j);y=tiley(j);tx0=x;ty0=y;tile_transform=1;
+ a=sx(x)-ox;c=sx(x+35)-ox;d=sy(y)-oy;e=sy(y+39)-oy;tile_transform=0;
+ if(a<l)l=a;if(c>r)r=c;if(d<t)t=d;if(e>b)b=e;}
+ if(single==-2){l=0;r=sw;t=band_t;b=band_b;}
+ if(l<0)l=0;if(t<0)t=0;if(r>sw)r=sw;if(b>sh)b=sh;
+ width=r-l;height=b-t;if(width<=0||height<=0||width>21845)return 0;
+ stride=maximized?((width*3+3)&~3):width*3;
+ bytes=(ULONG)stride*height;
+ if(maximized && bytes<=sizeof(fullscreen_scratch)){buf=(UBYTE *)fullscreen_scratch;}else{buf=AllocMem(bytes,MEMF_PUBLIC|MEMF_FAST);if(!buf)return 0;}
+ for(y=t;y<b;y++){src=rgb+4*((ULONG)((long)y*560/sh)*760);dst=buf+(ULONG)(y-t)*stride;if(rgbscaled&&rgbrows==sh)ScaleRow(rgbscaled+4*(ULONG)y*sw,dst,sw,sw,l,width,3);else ScaleRow(src,dst,sw,760,l,width,3);}
+ for(z=0;z<32;z++)for(i=0;i<TILE_COUNT;i++)if(!tiles[i].removed&&tiles[i].layer==z){
+ x=tilex(i);y=tiley(i);tx0=x;ty0=y;tile_transform=1;px=sx(x)-ox;py=sy(y)-oy;ww=sx(x+34)-ox-px;hh=sy(y+38)-oy-py;tile_transform=0;
+ if(ww<=0||hh<=0||px>=r||py>=b||px+ww<=l||py+hh<=t)continue;
+ src=atlas+(ULONG)(tiles[i].type%34)*48*60*4;
+ for(yy=py<t?t:py;yy<b&&yy<py+hh;yy++)for(xx=px<l?l:px;xx<r&&xx<px+ww;xx++){
+ UBYTE *p=src+4*((long)(yy-py)*60/hh*48+(long)(xx-px)*48/ww);if(p[3]>=128)memcpy(buf+(ULONG)(yy-t)*stride+3*(xx-l),p,3);}
+ }
+ RGBWrite(w->RPort,buf,stride,ox+l,oy+t,width,height);WaitBlit();if(buf!=(UBYTE *)fullscreen_scratch)FreeMem(buf,bytes);
+ if(single>=0||single==-2)return 1;
+ HintOutline(w->RPort,selected);HintOutline(w->RPort,hint_a);HintOutline(w->RPort,hint_b);
+ DrawHeader(w->RPort);
+ if(timed)DrawClock(w);DrawStatus(w);return 1;
+}
+/* In fullscreen, avoid a large rectangle spanning distant matching tiles. */
+static int DirtyBoard(struct Window *w,int oldsel,int olda,int oldb,int hit){
+ int ids[7],i,j; char line[100]; LevelInfo info;
+ if(!maximized)return DirtyBoardRegion(w,oldsel,olda,oldb,hit,-1);
+ ids[0]=oldsel;ids[1]=olda;ids[2]=oldb;ids[3]=hit;ids[4]=selected;ids[5]=hint_a;ids[6]=hint_b;
+ for(i=0;i<7;i++){
+   if(ids[i]<0||ids[i]>=TILE_COUNT)continue;
+   for(j=0;j<i;j++)if(ids[j]==ids[i])break;
+   if(j<i)continue;
+   if(!DirtyBoardRegion(w,oldsel,olda,oldb,hit,i)){Log("Fullscreen dirty region failed; full redraw");return 0;}
+ }
+ HintOutline(w->RPort,selected);HintOutline(w->RPort,hint_a);HintOutline(w->RPort,hint_b);
+ DrawHeader(w->RPort);
+ if(timed)DrawClock(w);DrawStatus(w);return 1;
+}
+/* Hit test in actual window pixels, using the same bounds and alpha
+ * sampling as DrawTile. Reverse drawing order preserves occlusion. */
+static int HitTile(int mx,int my)
+{
+    int i,x,y,z,px,py,ww,hh,ax,ay;
+    UBYTE *src;
+    if(mx<ox||my<oy||mx>=ox+sw||my>=oy+sh)return -1;
+    for(z=31;z>=0;z--) for(i=TILE_COUNT-1;i>=0;i--) {
+        if(tiles[i].removed || tiles[i].layer!=z) continue;
+        x=tilex(i); y=tiley(i);
+        px=sx(x); py=sy(y);
+        ww=sx(x+34*board_step/TILE_SCALE_X)-px;
+        hh=sy(y+38*board_step/TILE_SCALE_Y)-py;
+        if(ww<=0||hh<=0||mx<px||my<py||mx>=px+ww||my>=py+hh) continue;
+        if(rtg&&atlas&&ww<=1024) {
+            ax=(long)(mx-px)*48/ww;
+            ay=(long)(my-py)*60/hh;
+            src=atlas+(ULONG)(tiles[i].type%34)*48*60*4;
+            if(src[4*(ay*48+ax)+3]<128) continue;
+        }
+        return i;
+    }
+    return -1;
+}
+static void CheckMoves(void){
+    int a,b;
+    int old=no_moves;
+    no_moves=!finished && !expired && MahjongRemaining(tiles)>0 && !MahjongFindHint(tiles,&a,&b);
+    if(no_moves){
+        strcpy(status,timed && shuffles>=5 ? T("No moves: U undo or R restart.","Kein Zug mehr: U zurück oder R neu.") : T("No moves: S to shuffle.","Kein Zug mehr: S mischt."));
+        if(!old)Logf("No moves: level %d shuffle count %d\n",current_level,shuffles);
+    }
+}
+static void ShuffleBoard(struct Window *w){
+    if(expired || finished)return;
+    if(timed && shuffles>=5){strcpy(status,T("Shuffle limit reached.","Mischen ist aufgebraucht."));DrawStatus(w);return;}
+    shuffle_seed=shuffle_seed*1103515245UL+12345UL;
+    if(MahjongShuffle(tiles,shuffle_seed)){
+        if(timed){shuffles++;score=score>=50?score-50:0;}
+        undo_count=0; selected=hint_a=hint_b=-1;
+        strcpy(status,T("Shuffled. Undo history cleared.","Gemischt. Zurücknehmen beginnt neu."));SoundPlay(SND_SHUFFLE);
+    }else strcpy(status,T("Cannot shuffle. Try undo or restart.","Mischen geht nicht: U zurück oder R neu."));
+    CheckMoves(); DrawBoard(w);
+}
+static void StartLevel(void)
+{
+    ULONG us; game_saved=0; selected=-1; hint_a=hint_b=-1; undo_count=0; expired=finished=no_moves=0; score=0; elapsed=0; shuffles=0;
+    if(timed) { CurrentTime(&started,&us); elapsed=TimeLimit(); }
+    if(!MahjongInitLevel(tiles,current_level)) {
+        strcpy(status,T("Level generation failed - please report this.","Level nicht erzeugt - bitte melden."));
+    } else {board_count=MahjongRemaining(tiles);BoardLayout(); strcpy(status,T("Find and remove matching free pairs.","Finde Paare aus freien Steinen."));CheckMoves();}
+}
+/* From the menu to the board: a new game or, with resume, the saved one. */
+static void EnterBoard(struct Window *w,int resume){
+ if(resume){
+  if(!LoadGame(1)){last_menu=-1;DrawTitle(w);return;}
+  hint_a=hint_b=-1;BoardLayout();strcpy(status,T("Game resumed.","Weiter geht's."));CheckMoves();
+ }else StartLevel();
+ SavePrefs(w);screen_mode=1;last_menu=-1;DrawBoard(w);
+}
+#define WIN_IDCMP (IDCMP_CLOSEWINDOW|IDCMP_MOUSEBUTTONS|IDCMP_VANILLAKEY|IDCMP_INTUITICKS|IDCMP_REFRESHWINDOW|IDCMP_NEWSIZE)
+static const unsigned char extra_colour[24]={15,24,20,110,100,75,238,224,184,255,255,240,30,85,55,255,205,80,155,35,30,35,30,25};
+/* Palette 0 belongs to the title screen, n+1 to background n. The screen is black while it changes. */
+static int AgaPalette(struct Window *w,int n){
+ static ULONG table[1+768+1]; int i;
+ if(n==aga_palette)return 1;
+ aga_palette=-1;
+ if(!AgaRead(n)){Logf("AGA palette %d: unavailable\n",n);return 0;}
+ SetAPen(w->RPort,0);RectFill(w->RPort,0,0,w->Width-1,w->Height-1);
+ table[0]=256UL<<16;for(i=0;i<768;i++)table[i+1]=aga_colour[i]*0x01010101UL;table[769]=0;
+ LoadRGB32(&w->WScreen->ViewPort,table);
+ for(i=0;i<56;i++){const unsigned char *c=i<48?palette+3*i:extra_colour+3*(i-48);pens[i]=AgaPen(c[0],c[1],c[2]);}
+ last_menu=-1;aga_palette=n;
+ return 1;
+}
+static void FreePens(struct Window *w){int i;for(i=0;i<56;i++){if(pens[i]>=0&&!aga)ReleasePen(w->WScreen->ViewPort.ColorMap,pens[i]);pens[i]=-1;}bgready=0;}
+static int RtgWindow(struct Window *w){return CyberGfxBase&&GetBitMapAttr(w->RPort->BitMap,BMA_DEPTH)>8;}
+/* Pens and pixel depth belong to a screen: call whenever the window's screen changes. */
+static void AttachDisplay(struct Window *w){
+ int i; struct ColorMap *cm=w->WScreen->ViewPort.ColorMap;
+ if(!aga)for(i=0;i<56;i++){const unsigned char *c=i<48?palette+3*i:extra_colour+3*(i-48);pens[i]=ObtainBestPenA(cm,c[0]*0x01010101UL,c[1]*0x01010101UL,c[2]*0x01010101UL,NULL);}
+ bgready=0;
+ rtg=aga||RtgWindow(w); /* rtg: the pictures can be shown */
+ if(rtg&&!rgb){rgb=AllocMem(BACKGROUND_SIZE,MEMF_PUBLIC);if(rgb&&!LoadBackground(background)){FreeMem(rgb,BACKGROUND_SIZE);rgb=NULL;}LoadAtlases();}
+ if(aga){aga_palette=-1;AgaPalette(w,splash?0:background+1);}
+ Logf("Display: %d x %d depth %lu rtg %d aga %d\n",(int)w->WScreen->Width,(int)w->WScreen->Height,GetBitMapAttr(w->RPort->BitMap,BMA_DEPTH),rtg,aga);
+}
+static struct Window *FullWindow(struct Screen *s){
+ return OpenWindowTags(NULL,WA_CustomScreen,(ULONG)s,WA_Left,0,WA_Top,0,WA_Width,s->Width,WA_Height,s->Height,WA_Borderless,TRUE,WA_Activate,TRUE,WA_SimpleRefresh,TRUE,WA_IDCMP,WIN_IDCMP,TAG_END);
+}
+/* The depth of an RTG mode is a property of the mode. The requester's sm_DisplayDepth may be 8
+ * for a true colour mode, and a screen opened that way is drawn as 8 bit but shown as 32 bit. */
+static ULONG ModeDepth(ULONG id){
+ struct DimensionInfo d;
+ memset(&d,0,sizeof d);
+ if(GetDisplayInfoData(NULL,(UBYTE *)&d,sizeof d,DTAG_DIMS,id)>0)return d.MaxDepth;
+ return 0;
+}
+/* Open the fullscreen window on a screen of the chosen mode, else on the desktop's screen.
+ * *scr receives the new private screen or NULL. The previous window and screen stay open. */
+static struct Window *OpenFull(struct Screen *desktop,struct Screen **scr){
+ static UWORD dri[]={(UWORD)~0}; struct Window *w; struct Screen *s,*pub=NULL; ULONG err=0;
+ *scr=NULL;
+ if(pref_mode!=INVALID_ID){
+  if(ModeNotAvailable(pref_mode))Logf("Screen mode 0x%08lx not available; using desktop screen\n",pref_mode);
+  else {
+   ULONG depth=ModeDepth(pref_mode);
+   if(depth<15)depth=24;
+   if(depth!=pref_md){Logf("Screen depth corrected from %lu to %lu\n",pref_md,depth);pref_md=depth;}
+   s=OpenScreenTags(NULL,SA_DisplayID,pref_mode,SA_Width,pref_mw,SA_Height,pref_mh,SA_Depth,pref_md,SA_Type,CUSTOMSCREEN,SA_Title,(ULONG)"Mahjong Deluxe",SA_ShowTitle,FALSE,SA_Quiet,TRUE,SA_SharePens,TRUE,SA_Pens,(ULONG)dri,SA_ErrorCode,(ULONG)&err,TAG_END);
+   if(s&&GetBitMapAttr(s->RastPort.BitMap,BMA_DEPTH)<15){Logf("ERROR: private screen has depth %lu; using desktop screen\n",GetBitMapAttr(s->RastPort.BitMap,BMA_DEPTH));CloseScreen(s);}
+   else if(s){
+    w=FullWindow(s);
+    if(w){Logf("Screen mode 0x%08lx opened: %d x %d\n",pref_mode,(int)s->Width,(int)s->Height);*scr=s;return w;}
+    Log("ERROR: no window on private screen");CloseScreen(s);
+   }else Logf("ERROR: OpenScreen mode 0x%08lx failed, code %lu; using desktop screen\n",pref_mode,err);
+  }
+ }
+ if(!desktop)desktop=pub=LockPubScreen(NULL);
+ if(!desktop)return NULL;
+ w=FullWindow(desktop);
+ if(pub)UnlockPubScreen(NULL,pub);
+ return w;
+}
+/* PAL first; without PAL the default high resolution interlaced mode, which then scrolls. */
+static struct Window *OpenAga(struct Screen **scr){
+ static const ULONG modes[]={PAL_MONITOR_ID|HIRESLACE_KEY,DEFAULT_MONITOR_ID|HIRESLACE_KEY};
+ static UWORD dri[]={(UWORD)~0}; struct Screen *s; struct Window *w; ULONG err; int i;
+ *scr=NULL;
+ if(!AgaTables()||!AgaRead(0)){Log("AGA screen: tables or palette missing");AgaFree();return NULL;}
+ for(i=0;i<2;i++){
+  if(ModeNotAvailable(modes[i])){Logf("AGA screen: mode 0x%08lx not available\n",modes[i]);continue;}
+  err=0;
+  s=OpenScreenTags(NULL,SA_DisplayID,modes[i],SA_Width,AGA_W,SA_Height,AGA_H,SA_Depth,8,SA_Type,CUSTOMSCREEN,SA_Title,(ULONG)"Mahjong Deluxe",SA_ShowTitle,FALSE,SA_Quiet,TRUE,SA_AutoScroll,TRUE,SA_Pens,(ULONG)dri,SA_ErrorCode,(ULONG)&err,TAG_END);
+  if(!s){Logf("AGA screen: mode 0x%08lx failed, code %lu\n",modes[i],err);continue;}
+  if(GetBitMapAttr(s->RastPort.BitMap,BMA_DEPTH)==8&&(w=FullWindow(s))){Logf("AGA screen: mode 0x%08lx, Chip RAM free %lu, largest %lu\n",modes[i],AvailMem(MEMF_CHIP),AvailMem(MEMF_CHIP|MEMF_LARGEST));*scr=s;return w;}
+  Log("AGA screen: not 256 colours or no window");CloseScreen(s);
+ }
+ AgaFree();return NULL;
+}
+/* Is the desktop on a graphics card, with enough colours for the window? */
+static int DesktopRtg(void){
+ struct Screen *pub=CyberGfxBase?LockPubScreen(NULL):NULL; int ok=0;
+ if(pub){ok=GetBitMapAttr(pub->RastPort.BitMap,BMA_DEPTH)>8;UnlockPubScreen(NULL,pub);}
+ return ok;
+}
+static struct Window *OpenNormal(int x,int y,int wd,int ht){
+ struct Window *w; struct Screen *pub=LockPubScreen(NULL);
+ if(!pub)return NULL;
+ if(wd>pub->Width)wd=pub->Width;
+ if(ht>pub->Height)ht=pub->Height;
+ if(x+wd>pub->Width)x=pub->Width-wd;
+ if(y+ht>pub->Height)y=pub->Height-ht;
+ w=OpenWindowTags(NULL,WA_PubScreen,(ULONG)pub,WA_Left,x,WA_Top,y,WA_Width,wd,WA_Height,ht,WA_Title,(ULONG)"Mahjong Deluxe 1.0 GCC",WA_SizeGadget,TRUE,WA_MinWidth,640,WA_MinHeight,480,WA_MaxWidth,0xffffUL,WA_MaxHeight,0xffffUL,WA_SizeBBottom,TRUE,WA_DragBar,TRUE,WA_DepthGadget,TRUE,WA_CloseGadget,TRUE,WA_Activate,TRUE,WA_SimpleRefresh,TRUE,WA_IDCMP,WIN_IDCMP,TAG_END);
+ UnlockPubScreen(NULL,pub);
+ return w;
+}
+/* Replace the current window by nw (on private screen scr or, if NULL, a desktop screen). */
+static struct Window *SwitchWindow(struct Window *old,struct Window *nw,struct Screen *scr,int to_aga){
+ struct Screen *oldscr=own_screen;
+ WaitBlit();FreeFrame();FreeMenuCache();FreePens(old);CloseWindow(old);
+ if(oldscr&&!CloseScreen(oldscr))Log("ERROR: private screen could not be closed");
+ own_screen=scr;aga=to_aga;if(!aga)AgaFree();AttachDisplay(nw);
+ if(scr)ScreenToFront(scr);
+ WindowToFront(nw);
+ return nw;
+}
+/* ASL passes the hook in a0, the requester in a2 and the mode ID in a1. */
+static ULONG ModeFilter(struct Hook *h asm("a0"),APTR req asm("a2"),ULONG id asm("a1")){
+ (void)h;(void)req;
+ return CyberGfxBase&&CgxIsCyberModeID(CyberGfxBase,id)?TRUE:FALSE;
+}
+/* Picasso96/CyberGraphX modes with at least 15 bit; returns 1 if a mode was chosen. */
+static int ChooseMode(struct Window *w){
+ static struct Hook filter; struct ScreenModeRequester *r; int ok=0; ULONG id=pref_mode,dw=pref_mw,dh=pref_mh,dd=pref_md;
+ if(!CyberGfxBase){Log("Screen mode requester: no RTG system");DisplayBeep(w->WScreen);return 0;}
+ if(!(AslBase=OpenLibrary("asl.library",38))){Log("ERROR asl.library 38");DisplayBeep(w->WScreen);return 0;}
+ if(id==INVALID_ID){id=GetVPModeID(&w->WScreen->ViewPort);dw=w->WScreen->Width;dh=w->WScreen->Height;dd=GetBitMapAttr(w->RPort->BitMap,BMA_DEPTH);}
+ if(dd<15)dd=16;
+ filter.h_Entry=(ULONG (*)())ModeFilter;
+ r=(struct ScreenModeRequester *)AllocAslRequestTags(ASL_ScreenModeRequest,ASLSM_TitleText,(ULONG)T("Select fullscreen mode","Vollbildmodus wählen"),
+  ASLSM_InitialDisplayID,id,ASLSM_InitialDisplayWidth,dw,ASLSM_InitialDisplayHeight,dh,ASLSM_InitialDisplayDepth,dd,
+  ASLSM_InitialLeftEdge,40,ASLSM_InitialTopEdge,40,ASLSM_InitialWidth,400,ASLSM_InitialHeight,360,
+  ASLSM_MinDepth,15,ASLSM_MaxDepth,32,ASLSM_MinWidth,640,ASLSM_MinHeight,480,ASLSM_FilterFunc,(ULONG)&filter,TAG_END);
+ if(r){
+  if(AslRequestTags(r,ASLSM_Window,(ULONG)w,ASLSM_PrivateIDCMP,TRUE,ASLSM_SleepWindow,TRUE,TAG_END)&&r->sm_DisplayID!=INVALID_ID){
+   pref_mode=r->sm_DisplayID;pref_mw=r->sm_DisplayWidth;pref_mh=r->sm_DisplayHeight;pref_md=ModeDepth(pref_mode);if(pref_md<15)pref_md=24;ok=1;
+   Logf("Screen mode selected: 0x%08lx %lu x %lu, mode depth %lu, requester depth %lu\n",pref_mode,pref_mw,pref_mh,ModeDepth(pref_mode),(ULONG)r->sm_DisplayDepth);
+  }else Logf("Screen mode requester closed without selection (IoErr %ld)\n",IoErr());
+  FreeAslRequest(r);
+ }else Log("ERROR: AllocAslRequest");
+ CloseLibrary(AslBase);AslBase=NULL;
+ return ok;
+}
+/* From the graphics card to the AGA screen or back; the other window must open first. */
+static struct Window *ToggleAga(struct Window *w){
+ struct Window *nw=NULL; struct Screen *scr=NULL; int full=pref_full;
+ if(!aga){
+  if(!maximized){restore_x=w->LeftEdge;restore_y=w->TopEdge;restore_w=w->Width;restore_h=w->Height;}
+  if(!(nw=OpenAga(&scr))){DisplayBeep(w->WScreen);return w;}
+  pref_full=maximized;w=SwitchWindow(w,nw,scr,1);maximized=1;aga_forced=1;
+ }else{
+  if(full&&CyberGfxBase){nw=OpenFull(NULL,&scr);if(nw&&!RtgWindow(nw)){CloseWindow(nw);if(scr)CloseScreen(scr);nw=NULL;scr=NULL;}}
+  if(!nw&&DesktopRtg()){full=0;nw=OpenNormal(restore_x,restore_y,restore_w,restore_h);}
+  if(!nw){Log("AGA screen stays: no graphics card display");DisplayBeep(w->WScreen);return w;}
+  w=SwitchWindow(w,nw,scr,0);maximized=full;aga_forced=0;
+ }
+ Layout(w);SavePrefs(w);
+ return w;
+}
+/* AGA as Shell argument or as tool type of the icon. */
+static int AgaRequested(int argc,char **argv){
+ int i,found=0;
+ if(argc){for(i=1;i<argc;i++)if(!strcmp(argv[i],"AGA")||!strcmp(argv[i],"aga"))found=1;}
+ else{
+  struct WBStartup *wb=(struct WBStartup *)argv; struct DiskObject *icon; char name[48];
+  if(wb&&wb->sm_NumArgs>0&&strlen((char *)wb->sm_ArgList[0].wa_Name)<32&&(IconBase=OpenLibrary("icon.library",36))){
+   sprintf(name,"PROGDIR:%s",(char *)wb->sm_ArgList[0].wa_Name);
+   if((icon=GetDiskObject(name))){if(icon->do_ToolTypes&&FindToolType(icon->do_ToolTypes,"AGA"))found=1;FreeDiskObject(icon);}
+   CloseLibrary(IconBase);IconBase=NULL;
+  }
+ }
+ if(found)Log("AGA screen requested by argument or tool type");
+ return found;
+}
+int main(int argc,char **argv)
+{
+    struct Window *win;
+    struct IntuiMessage *msg;
+    BOOL running=TRUE;
+    LogOpen(); Log("1.0 GCC: main entered"); TestScale();
+    Log("Opening intuition.library...");
+    if(!(IntuitionBase=(struct IntuitionBase *)OpenLibrary("intuition.library",36))) { Log("ERROR intuition.library"); LogClose(); return 10; }
+    Log("intuition OK; opening graphics.library...");
+    if(!(GfxBase=(struct GfxBase *)OpenLibrary("graphics.library",40))) { Log("ERROR graphics.library"); CloseLibrary((struct Library *)IntuitionBase); LogClose(); return 11; }
+    SystemLanguage(); LoadPrefs(); LoadGame(0);
+    CyberGfxBase=OpenLibrary("cybergraphics.library",41);
+    Log("graphics OK; opening resizable window...");
+    restore_x=pref_x;restore_y=pref_y;restore_w=pref_w;restore_h=pref_h;
+    if(AgaRequested(argc,argv))aga_forced=1;
+    win=NULL;
+    if(aga_forced&&(win=OpenAga(&own_screen))!=NULL)aga=1;
+    if(!win) win=OpenWindowTags(NULL,WA_Left,pref_x,WA_Top,pref_y,WA_Width,pref_w,WA_Height,pref_h,
+        WA_Title,"Mahjong Deluxe 1.0 GCC",WA_SizeGadget,TRUE,WA_MinWidth,640,WA_MinHeight,480,WA_MaxWidth,0xffffUL,WA_MaxHeight,0xffffUL,WA_SizeBBottom,TRUE,WA_SimpleRefresh,TRUE,WA_DragBar,TRUE,
+        WA_DepthGadget,TRUE,WA_CloseGadget,TRUE,WA_Activate,TRUE,
+        WA_IDCMP,IDCMP_CLOSEWINDOW|IDCMP_MOUSEBUTTONS|IDCMP_VANILLAKEY|IDCMP_INTUITICKS|IDCMP_REFRESHWINDOW|IDCMP_NEWSIZE,TAG_END);
+    if(!win) win=OpenWindowTags(NULL,WA_Left,20,WA_Top,10,WA_Width,WIN_W,WA_Height,WIN_H,WA_Title,"Mahjong Deluxe 1.0 GCC",WA_SizeGadget,TRUE,WA_MinWidth,640,WA_MinHeight,480,WA_MaxWidth,0xffffUL,WA_MaxHeight,0xffffUL,WA_SizeBBottom,TRUE,WA_SimpleRefresh,TRUE,WA_DragBar,TRUE,WA_DepthGadget,TRUE,WA_CloseGadget,TRUE,WA_Activate,TRUE,WA_IDCMP,IDCMP_CLOSEWINDOW|IDCMP_MOUSEBUTTONS|IDCMP_VANILLAKEY|IDCMP_INTUITICKS|IDCMP_REFRESHWINDOW|IDCMP_NEWSIZE,TAG_END);
+    if(!win) { Log("Resizable window failed; trying fixed window...");
+        win=OpenWindowTags(NULL,WA_Left,20,WA_Top,10,WA_Width,WIN_W,WA_Height,WIN_H,WA_Title,"Mahjong 1.0 GCC fallback",WA_SizeGadget,FALSE,WA_DragBar,TRUE,WA_DepthGadget,TRUE,WA_CloseGadget,TRUE,WA_Activate,TRUE,WA_IDCMP,IDCMP_CLOSEWINDOW|IDCMP_MOUSEBUTTONS|IDCMP_VANILLAKEY|IDCMP_INTUITICKS|IDCMP_REFRESHWINDOW,TAG_END); }
+    if(!win&&(win=OpenAga(&own_screen))!=NULL)aga=1;
+    if(!win) { Log("ERROR both window attempts failed"); if(CyberGfxBase)CloseLibrary(CyberGfxBase); CloseLibrary((struct Library *)GfxBase); CloseLibrary((struct Library *)IntuitionBase); LogClose(); return 12; }
+    if(pref_full&&!aga){struct Window *nw;struct Screen *scr;restore_x=win->LeftEdge;restore_y=win->TopEdge;restore_w=win->Width;restore_h=win->Height;
+    nw=OpenFull(win->WScreen,&scr);
+    if(nw){CloseWindow(win);win=nw;own_screen=scr;maximized=1;}else Log("Saved fullscreen unavailable; using window");}
+    if(!aga&&!RtgWindow(win)){                 /* no graphics card display: AGA screen, else the plain window */
+        struct Screen *scr; struct Window *nw=OpenAga(&scr);
+        if(nw){CloseWindow(win);if(own_screen)CloseScreen(own_screen);win=nw;own_screen=scr;aga=1;}
+    }
+    if(aga)maximized=1;
+    Logf("Window OK: %ld x %ld; screen %ld x %ld\n",(long)win->Width,(long)win->Height,(long)win->WScreen->Width,(long)win->WScreen->Height);
+    AttachDisplay(win);
+    Log("Scaling background..."); Layout(win);
+    if(scaled||rgbscaled) Log("Scaling OK"); else Log("WARNING: background allocation failed");
+    Log("Drawing title..."); DrawTitle(win); Log("Title OK; starting sound"); SoundInit(); Logf("Sound: %s\n",SoundState());
+    Logf("Chip RAM free %lu, largest %lu\n",AvailMem(MEMF_CHIP),AvailMem(MEMF_CHIP|MEMF_LARGEST));
+    Logf("Fast RAM free %lu, largest %lu\n",AvailMem(MEMF_FAST),AvailMem(MEMF_FAST|MEMF_LARGEST));
+    Log("Entering event loop");
+    while(running) {
+        Wait(1L<<win->UserPort->mp_SigBit);
+        while((msg=(struct IntuiMessage *)GetMsg(win->UserPort))!=NULL) {
+            ULONG cls=msg->Class; UWORD code=msg->Code;
+            WORD mx=msg->MouseX,my=msg->MouseY;
+            ReplyMsg((struct Message *)msg);
+            if(splash&&(cls==IDCMP_VANILLAKEY||(cls==IDCMP_MOUSEBUTTONS&&code==SELECTDOWN))){splash=0;if(aga)AgaPalette(win,background+1);SoundPlay(SND_BUTTON);DrawTitle(win);continue;}
+            if(cls==IDCMP_MOUSEBUTTONS && code==SELECTDOWN && !screen_mode && sw>0 && sh>0){code=MenuHit((long)(mx-ox)*760/sw,(long)(my-oy)*560/sh); if(code){cls=IDCMP_VANILLAKEY;if(code!='k')SoundPlay(SND_BUTTON);}}
+            if(cls==IDCMP_MOUSEBUTTONS && code==SELECTDOWN && screen_mode && my>=sy(524)&&my<sy(547)){
+                int bi;for(bi=0;bi<4;bi++)if(mx>=sx(398+bi*87)&&mx<sx(483+bi*87)){code=bi==0?'h':bi==1?'u':bi==2?'s':27;cls=IDCMP_VANILLAKEY;if(bi!=2)SoundPlay(SND_BUTTON);break;}
+            }
+            if(cls==IDCMP_CLOSEWINDOW) { running=FALSE; break; }
+            else if(cls==IDCMP_NEWSIZE) { if(maximized)Log("Fullscreen IDCMP_NEWSIZE"); Layout(win); if(screen_mode) DrawBoard(win); else DrawTitle(win); }
+            else if(cls==IDCMP_REFRESHWINDOW) { if(maximized)Log("Fullscreen IDCMP_REFRESHWINDOW"); BeginRefresh(win); last_menu=-1; if(screen_mode) DrawBoard(win); else DrawTitle(win); EndRefresh(win,TRUE); }
+            else if(cls==IDCMP_INTUITICKS && screen_mode && timed && !finished && !expired) { ULONG now,us,left,limit=TimeLimit(); CurrentTime(&now,&us); left=now-started>=limit?0:limit-(now-started); if(left!=elapsed){elapsed=left; if(!left){expired=1; no_moves=0; strcpy(status,T("TIME UP - R to retry.","ZEIT UM - R startet neu."));SoundPlay(SND_UNMATCH); DrawBoard(win);} DrawClock(win);} }
+            else if(cls==IDCMP_VANILLAKEY) {
+                if(!screen_mode&&menu_page==7){
+                    if(code==139||code==27||code=='q'||code=='Q'){menu_page=0;DrawTitle(win);continue;}
+                    if(code==137||code==138||code=='n'||code=='N'||code=='r'||code=='R'||code==13){
+                        int next=(code==137||code=='n'||code=='N'||code==13);
+                        if(next&&current_level>=LEVEL_COUNT)continue;
+                        if(next)current_level++;
+                        Logf("Completion action: level %d next %d\n",current_level,next);
+                        EnterBoard(win,0);continue;
+                    }
+                    if(code!='f'&&code!='F'&&code!=1)continue;
+                }
+                if(!screen_mode&&code>=128&&code<=136){if(code==135){running=FALSE;break;}if(code==128){EnterBoard(win,0);continue;}if(code==136)menu_page=1;else if(code==134)menu_page=menu_page==1?2:0;else menu_page=code-127;DrawTitle(win);continue;}
+                if(!screen_mode&&menu_page==0&&(code==13||code==MENU_CONTINUE)){EnterBoard(win,resume_level!=0);continue;}
+                if(!screen_mode&&code==MENU_LEVELS){ChooseCurrent();menu_page=8;DrawTitle(win);continue;}
+                if(!screen_mode&&code==MENU_LANGUAGE){german=!german;SavePrefs(win);DrawTitle(win);continue;}
+                if(!screen_mode&&menu_page==8){
+                    int l;
+                    if(code>=CHOOSE_CELL&&code<CHOOSE_CELL+CHOOSE_CELLS){if((l=ChooseLevel(code-CHOOSE_CELL))){current_level=l;EnterBoard(win,0);}continue;}
+                    if(code>='1'&&code<='3')code+=CHOOSE_GROUP-'1';
+                    if(code>=CHOOSE_GROUP&&code<CHOOSE_GROUP+3){choose_group=code-CHOOSE_GROUP;choose_page=0;DrawTitle(win);continue;}
+                    if(code==CHOOSE_PREV||code=='l'||code=='L'||code==CHOOSE_NEXT||code=='r'||code=='R'){ChooseTurn(code==CHOOSE_NEXT||code=='r'||code=='R'?1:-1);DrawTitle(win);continue;}
+                    if(!code||!strchr("fFmMjJkKqQ\033\001",code))continue;
+                }
+                if(screen_mode&&(code=='m'||code=='M'))code='j'; /* in the menu M is the screen mode */
+                if(code=='j'||code=='J'||code=='k'||code=='K'){
+                    int music=code=='j'||code=='J';
+                    if(music)music_on=!music_on;else sound_on=!sound_on;
+                    if(music?music_on:sound_on){if(!SoundInit())Logf("Sound: %s\n",SoundState());}
+                    if(music)SoundMusic();else SoundPlay(SND_BUTTON);
+                    SavePrefs(win);
+                    if(screen_mode){sprintf(status,"%s %s.",music?T("Music","Musik"):T("Sound","Effekte"),(music?music_on:sound_on)?T("on","an"):T("off","aus"));DrawStatus(win);}
+                    else DrawTitleMode(win,0);
+                    continue;
+                }
+                if(code==1){win=ToggleAga(win);if(screen_mode)DrawBoard(win);else DrawTitle(win);break;} /* Ctrl-A */
+                if((code=='b'||code=='B')&&(screen_mode||menu_page==2)){
+                    if(!SwitchBackground())continue;
+                    if(aga)AgaPalette(win,background+1);
+                    SavePrefs(win);
+                    if(screen_mode){sprintf(status,T("Background: %s.","Hintergrund: %s."),(german?background_name_de:background_name)[background]);DrawBoard(win);}
+                    else if(aga)DrawTitle(win);
+                    else{BackgroundAroundMenu(win);DrawTitleMode(win,0);}
+                    continue;
+                }
+                if(code=='f'||code=='F'){
+                    struct Window *nw; struct Screen *scr=NULL;
+                    if(aga){win=ToggleAga(win);if(screen_mode)DrawBoard(win);else DrawTitle(win);break;}
+                    if(!maximized){restore_x=win->LeftEdge;restore_y=win->TopEdge;restore_w=win->Width;restore_h=win->Height;nw=OpenFull(win->WScreen,&scr);}
+                    else nw=OpenNormal(restore_x,restore_y,restore_w,restore_h);
+                    if(nw){Log("Fullscreen window switch OK");win=SwitchWindow(win,nw,scr,0);maximized=!maximized;Layout(win);SavePrefs(win);if(screen_mode)DrawBoard(win);else DrawTitle(win);break;}else Log("ERROR: fullscreen window switch failed");
+                } else if((code=='m'||code=='M')&&!screen_mode) {
+                    if(ChooseMode(win)){
+                        if(maximized){
+                            struct Screen *scr=NULL; struct Window *nw=OpenFull(own_screen?NULL:win->WScreen,&scr);
+                            if(nw&&aga&&!RtgWindow(nw)){CloseWindow(nw);if(scr)CloseScreen(scr);nw=NULL;}
+                            if(nw){win=SwitchWindow(win,nw,scr,0);aga_forced=0;Layout(win);}else Log("ERROR: screen mode switch failed");
+                        }
+                        SavePrefs(win);DrawTitle(win);break;
+                    }
+                } else if(code=='q'||code=='Q'||code==27) {
+                    if(screen_mode) { SaveGame(); screen_mode=0; menu_page=0; DrawTitle(win); }
+                    else { menu_page=menu_page==1?2:menu_page?0:6; DrawTitle(win); }
+                } else if(!screen_mode) {
+                    if(code=='g'||code=='G'){SwitchAtlas();} else if(code=='a') timed=0; else if(code=='b') timed=1; else if(code=='t'||code=='T') timed=!timed;
+                    if(!screen_mode) { SavePrefs(win); DrawTitleMode(win,0); }
+                } else {
+                    if((code=='h'||code=='H') && !expired && !finished) {
+                        int a,b,os=selected,oa=hint_a,ob=hint_b;
+                        selected=-1; hint_a=hint_b=-1;
+                        if(MahjongFindHint(tiles,&a,&b)) { hint_a=a;hint_b=b; if(timed) score=score>25?score-25:0; strcpy(status,T("Hint: both matching tiles highlighted.","Tipp: Zwei passende Steine sind markiert.")); }
+                        else CheckMoves();
+                        if(!DirtyBoard(win,os,oa,ob,-1))DrawBoard(win);
+                    } else if(code=='s'||code=='S') { ShuffleBoard(win); } else if(code=='r'||code=='R') { StartLevel(); DrawBoard(win); }
+                    else if((code=='u'||code=='U') && undo_count && !expired && !finished) { hint_a=hint_b=-1; --undo_count; tiles[ua[undo_count]].removed=tiles[ub[undo_count]].removed=0; selected=-1; if(timed) score=score>125?score-125:0; strcpy(status,T("Pair restored.","Paar zurückgelegt."));SoundPlay(SND_PICK); CheckMoves(); DrawBoard(win); }
+                    else if(code=='n'||code=='N') {
+                        if(MahjongRemaining(tiles)==0 && current_level<LEVEL_COUNT) {
+                            current_level++; StartLevel(); DrawBoard(win);
+                        }
+                    }
+                }
+            } else if(cls==IDCMP_MOUSEBUTTONS && code==SELECTDOWN && screen_mode && !expired && !finished) {
+                int hit=HitTile(mx,my),oldsel=selected,olda=hint_a,oldb=hint_b;
+                if(no_moves){
+                    if(!(timed&&shuffles>=5) && mx>=sx(230)&&mx<sx(530)&&my>=sy(285)&&my<sy(330))ShuffleBoard(win);
+
+                    continue;
+                }
+
+                if(hit>=0 && !MahjongIsFree(tiles,hit))SoundPlay(SND_UNMATCH);
+                if(hit>=0 && MahjongIsFree(tiles,hit)) {
+                    if(selected<0) {selected=hit;SoundPlay(SND_PICK);}
+                    else if(selected==hit) {selected=-1;SoundPlay(SND_PICK);}
+                    else if(MahjongRemove(tiles,selected,hit)) {
+                        if((hint_a>=0 && tiles[hint_a].removed) || (hint_b>=0 && tiles[hint_b].removed)) hint_a=hint_b=-1;
+                        ua[undo_count]=selected; ub[undo_count++]=hit; selected=-1; if(timed) score+=100;
+                        SoundPlay(MahjongRemaining(tiles)?SND_MATCH:SND_WIN);
+                        if(MahjongRemaining(tiles)==0) { finished=1; if(timed) {score+=elapsed; if(score>best[current_level-1])best[current_level-1]=score;} solved[current_level-1]=1; if(game_saved)DeleteGame(); SavePrefs(win); Logf("Level complete: %d score %lu\n",current_level,score); screen_mode=0;menu_page=7;last_menu=-1;DrawTitle(win);continue; }
+                        else {strcpy(status,T("Good match.","Gutes Paar."));CheckMoves();}
+                    } else {
+                        selected=hit;SoundPlay(SND_UNMATCH);
+                        strcpy(status,T("Tiles do not match.","Die Steine passen nicht zusammen."));
+                    }
+                    if(no_moves || !DirtyBoard(win,oldsel,olda,oldb,hit))DrawBoard(win);
+                }
+            }
+        }
+    }
+    Log("Exit: save preferences"); if(screen_mode)SaveGame(); SavePrefs(win);
+    Log("Exit: stop sound"); SoundExit();
+    WaitBlit();
+    Log("Exit: release pens");
+    FreePens(win);
+    Log("Exit: close window"); CloseWindow(win); win=NULL;
+    if(own_screen){Log("Exit: close screen");CloseScreen(own_screen);own_screen=NULL;}
+    WaitBlit();
+    AgaFree();
+    Log("Exit: free frame"); FreeFrame(); FreeMenuCache();
+    Log("Exit: free indexed background"); if(scaled){FreeMem(scaled,scaled_size);scaled=NULL;}
+    Log("Exit: free scaled RGB"); FreeScaledRGB();
+    Log("Exit: free original RGB"); if(rgb){FreeMem(rgb,BACKGROUND_SIZE);rgb=NULL;}
+    Log("Exit: free atlases"); FreeAtlases();
+    Log("Exit: close CyberGraphX"); if(CyberGfxBase){CloseLibrary(CyberGfxBase);CyberGfxBase=NULL;}
+    Log("Exit: close system libraries");
+    CloseLibrary((struct Library *)GfxBase);
+    CloseLibrary((struct Library *)IntuitionBase);
+    Log("Exit: main complete"); LogClose();
+    return 0;
+}

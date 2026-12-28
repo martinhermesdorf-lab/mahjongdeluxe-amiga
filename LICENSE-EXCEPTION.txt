@@ -1,0 +1,31 @@
+Mahjong Deluxe - additional permission for the sound player
+===========================================================
+
+Mahjong Deluxe is free software under the GNU General Public License, version 3
+or (at your option) any later version. See LICENSE.
+
+The program is linked with PFPlayer (PaulaFrame) by Foxman,
+https://github.com/Foxxxxman/pfplayer. PFPlayer may be used, copied, changed
+and passed on by everyone, for any purpose. It is supplied as an object file
+only; its source code is not published.
+
+Additional permission under GNU GPL version 3 section 7
+
+If you modify this Program, or any covered work, by linking or combining it
+with PFPlayer (PaulaFrame), or a modified version of that library, containing
+parts covered by the terms of the PFPlayer licence, the licensors of this
+Program grant you additional permission to convey the resulting work. The
+Corresponding Source for a non-source form of such a combination need not
+include the source code for the parts of PFPlayer used.
+
+This permission covers PFPlayer only. You may remove it from your own modified
+version, as section 7 of the GPL allows.
+
+-------------------------------------------------------------------------------
+
+Kurzfassung auf Deutsch (verbindlich ist der englische Text)
+
+Mahjong Deluxe steht unter der GPL, Version 3 oder neuer. Der Soundplayer
+PFPlayer (PaulaFrame) von Foxman ist frei fuer jeden Zweck, liegt aber nur als
+Objektdatei ohne Quelltext vor. Dieser Zusatz erlaubt ausdruecklich, das Spiel
+zusammen mit dem PFPlayer weiterzugeben, obwohl dessen Quelltext fehlt.

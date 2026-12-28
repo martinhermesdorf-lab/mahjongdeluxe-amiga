@@ -1,0 +1,6 @@
+0.9.21.3 ASM: splash-only performance update.
+Native 1024x768: direct RGB transfer. Other sizes: identical bilinear
+coordinates and rounding, incremental horizontal coordinates, block output.
+Temporary scaled buffer capped at 2 MiB; smaller blocks or one row on low RAM.
+Separate load/scale/output diagnostics using CurrentTime (limited resolution).
+All assets, gameplay and save format unchanged. Emulator test pending.

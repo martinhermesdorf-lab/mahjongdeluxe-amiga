@@ -1,0 +1,61 @@
+Short:        Mahjong solitaire, 201 layouts, RTG/AGA
+Kurz:         Mahjong-Solitaire, 201 Ebenen, RTG/AGA
+Author:       @AUTHOR@
+Uploader:     @UPLOADER@
+Type:         game/think
+Version:      1.0
+Architecture: m68k-amigaos >= 3.0
+Requires:     68030, RTG or AGA, 16 MB Fast RAM
+Distribution: Aminet
+
+Mahjong Deluxe is a Mahjong solitaire for Amigas with a graphics card or AGA.
+Remove all tiles by picking pairs of matching free tiles.
+
+- 201 layouts: 71 easy, 70 medium, 60 hard
+- three tile sets and five backgrounds
+- Relax mode without a clock and Timed mode with highscores
+- hint, undo and shuffle
+- level selection with previews, unfinished games can be continued
+- English and German texts
+- music and sound effects
+- window on the Workbench or full screen in a screen mode of your choice
+- AGA screen (640 x 512, 256 colours) if there is no graphics card
+- progress and settings are saved
+- standard, MagicWB and GlowIcons style icons
+
+Tested on a real Amiga with PiStorm and in FS-UAE, not yet on an original
+68030. Reports are very welcome.
+
+Requirements
+------------
+AmigaOS 3.x, 68030 or better, 1 MB Chip RAM, 16 MB Fast RAM and a graphics
+card with Picasso96 or CyberGraphX and a screen mode of 15 bit or more.
+Without a graphics card: AGA, slower.
+
+Installation
+------------
+Unpack the archive wherever you like and double-click MahjongDeluxe.
+To uninstall, delete the drawer.
+
+Licence
+-------
+Program: GPL-3.0-or-later, source code in the drawer "Source".
+Graphics, sounds, layouts: CC BY-SA 4.0, see Licences/LICENSE-ASSETS.txt.
+Title screen and some backgrounds were generated with ChatGPT.
+Sound player: PFPlayer (PaulaFrame) by Foxman, free for any use,
+https://github.com/Foxxxxman/pfplayer
+
+
+Deutsch
+-------
+Mahjong Deluxe ist ein Mahjong-Solitaire fuer Amigas mit Grafikkarte
+oder AGA (640 x 512, 256 Farben): 201 Ebenen, drei Steinsets, fuenf
+Hintergruende, Spiel mit und ohne Uhr, Tipp, Zuruecknehmen, Mischen, Musik
+und Soundeffekte.
+
+Getestet auf einem echten Amiga mit PiStorm und in FS-UAE, noch nicht mit
+einem originalen 68030. Rueckmeldungen sind willkommen.
+
+Benoetigt AmigaOS 3.x, 68030, 1 MB Chip RAM, 16 MB Fast RAM und RTG ab
+15 Bit oder AGA. Archiv entpacken und MahjongDeluxe doppelt anklicken. Die
+deutsche Anleitung steht in LiesMich.txt.

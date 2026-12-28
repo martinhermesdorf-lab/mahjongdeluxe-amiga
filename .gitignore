@@ -1,0 +1,11 @@
+*.o
+*.obj
+*.exe
+*.lha
+*.zip
+/build/
+*.log
+
+# prebuilt player, see third_party/paulaframe/README.txt
+!third_party/paulaframe/paulaframe_os_extras.o
+__pycache__/

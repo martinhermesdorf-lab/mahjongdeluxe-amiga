@@ -1,0 +1,8 @@
+0.9.21.2 ASM experimental menu update
+RGB panel composed in temporary Fast RAM (maximum 2 MiB), then one RTG write.
+Background retained between menu pages; refresh, resize and game return invalidate it.
+Game Settings updates level/DONE and mode fields only; Options updates tileset button only.
+2 MiB scaled asset cache uses least recently used eviction, retaining marble panel.
+Gold text reuses scaled marble pixels; CurrentTime measures wall-clock microseconds.
+Allocation failure falls back to direct drawing. Existing ASM scaling unchanged.
+Save format MD0921 unchanged. Target runtime and speed not tested in emulator here.

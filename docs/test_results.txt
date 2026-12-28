@@ -1,0 +1,4 @@
+201/201 passed
+201 shuffle tests passed
+
+V0.9.21.6: clean VBCC build, 0 errors, 8 existing warnings; host 201/201 level and 201/201 shuffle tests passed. Amiga runtime pending.

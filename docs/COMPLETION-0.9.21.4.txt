@@ -1,0 +1,7 @@
+Previous regression: 46/49 passed, three progression checks failed (user report).
+Previous code required N after completion; new page 7 opens on final pair.
+Next advances globally including 71->72 and 141->142; no advance beyond 201.
+Replay retains level; Main Menu retains completed level selection.
+Timed score and time bonus displayed; relax has no score. Save on completion and before next/replay. Existing save file unchanged.
+Keyboard N/Enter next, R replay, Esc main menu, F screen toggle.
+Amiga runtime test pending; check mouse buttons, keyboard, boundaries, save, timed/relax, 16 MB Fast RAM and 1 MB Chip RAM.
