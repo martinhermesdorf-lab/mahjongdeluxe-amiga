@@ -3,11 +3,15 @@
 Native Mahjong Solitaire for classic Amiga computers.
 
 ## English
+**Download:** [MahjongDeluxe on Aminet](https://aminet.net/package/game/think/MahjongDeluxe)
+
 Current version: **V1.0 GCC** (28 December 2026). Target: AmigaOS 3.x, 68030, RTG/Picasso96 (or AGA as a fallback), 16 MB Fast RAM, 1 MB Chip RAM. C and 68k assembly, built with GCC only ([build instructions](docs/BUILD-GCC.md)). 201 newly generated layouts (71 easy, 70 medium, 60 hard), three redesigned tile sets, graphical menus, Relax and Timed modes, hints, undo, shuffle notification, level completion, persistent progress, resume of an unfinished game, level selection with previews, English and German texts, selectable fullscreen screen mode, tile set preview, five selectable backgrounds, music and sound effects. Tested on a real Amiga with PiStorm, not yet on an original 68030.
 
 Without a usable graphics card the game opens an AGA screen of 640 x 512 in 256 colours by itself. Ctrl+A switches between graphics card and AGA screen; the argument or tool type `AGA` forces the AGA screen. `tools/aga_palettes.py` computes its palettes.
 
 ## Deutsch
+**Download:** [MahjongDeluxe im Aminet](https://aminet.net/package/game/think/MahjongDeluxe)
+
 Aktuelle Version: **V1.0 GCC** mit deutschen und englischen Menüs, Level-Auswahl mit Vorschau, Fortsetzen angefangener Spiele, fünf wählbaren Hintergründen, Musik und Soundeffekten. Ohne nutzbare Grafikkarte wechselt das Spiel von selbst auf einen AGA-Bildschirm mit 640 x 512 in 256 Farben; Strg+A schaltet von Hand um. Gebaut ausschließlich mit GCC. Auf einem echten Amiga mit PiStorm getestet, noch nicht mit einem originalen 68030.
 
 ## Repository status
