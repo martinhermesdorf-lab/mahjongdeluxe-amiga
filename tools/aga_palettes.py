@@ -71,7 +71,7 @@ def build(points):
 
 if __name__ == '__main__':
     gold = np.array([[255, 235 - g, 140 - g] for g in range(48)] + [[255, 224, 121], [255, 214, 99], [160, 94, 15]], np.uint8)
-    ui = [sample(np.concatenate([raw(f'tileset{i}.rgba', 4) for i in (1, 2, 3, 4)]), 34000),
+    ui = [sample(np.concatenate([raw(f'tileset{i}.rgba', 4) for i in (1, 2, 3, 4, 5)]), 42000),
           sample(raw('panel.rgb', 3), 7000), sample(raw('mb15.rgb', 3), 5000), sample(hud(), 5000), sample(gold, 2500)]
     (A / 'aga0.pal').write_bytes(build(sample(raw('title.rgb', 3), 60000)))
     for n in range(5):

@@ -4,7 +4,7 @@
 Run in the project directory; needs Pillow and DejaVu Serif Bold Italic. Writes
   assets/background2.rgba .. background5.rgba the pictures, 760 x 560 RGBA
   assets/scene1.rgb .. scene5.rgb             small pictures for the Options menu
-  assets/preview1.rgb .. preview4.rgb         see tileset_preview.py
+  assets/preview1.rgb .. preview5.rgb         see tileset_preview.py
   assets/mb1.rgb .. mb3.rgb, mb29.rgb .. 33   buttons, see options_buttons.py
 """
 import runpy

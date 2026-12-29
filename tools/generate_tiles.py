@@ -9,8 +9,10 @@ FONT='/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc'
 # Marbled jade: colours of the stone from dark to light, light vein, dark crack; inks for red, green, blue
 JADE=dict(stone=((120,178,142),(168,212,180),(214,238,218),(240,250,240),(70,136,102)),side=(60,118,84),
  ink=((172,18,28),(4,74,38),(20,34,118)),rim=(245,255,245,150))
+DARK_JADE=dict(stone=((8,70,48),(22,110,74),(66,158,112),(150,212,172),(4,44,32)),side=(84,96,88),
+ ink=((255,150,120),(206,246,196),(255,222,130)),rim=(0,30,20,170))
 # name and the arguments face, base, jade of tile()
-styles=[('Classic Blue',(249,249,245),(32,64,151)),('Jade Classic',(255,235,174),(31,112,65)),('Classic Lilac',(224,183,241),(79,39,130)),('Marbled Jade',None,None,JADE)]
+styles=[('Classic Blue',(249,249,245),(32,64,151)),('Jade Classic',(255,235,174),(31,112,65)),('Classic Lilac',(224,183,241),(79,39,130)),('Light Jade',None,None,JADE),('Dark Jade',None,None,DARK_JADE)]
 INK=(175,24,31),(15,105,47),(24,43,125)   # red, green, blue
 patterns={1:[(24,25)],2:[(24,15),(24,35)],3:[(13,13),(24,25),(35,37)],4:[(14,15),(34,15),(14,35),(34,35)],5:[(13,13),(35,13),(24,25),(13,37),(35,37)],6:[(14,y) for y in (11,25,39)]+[(34,y) for y in (11,25,39)],7:[(12,10),(24,10),(36,10),(15,24),(33,24),(15,38),(33,38)],8:[(x,y) for x in (14,34) for y in (9,20,31,42)],9:[(x,y) for y in (11,25,39) for x in (12,24,36)]}
 def noise(u,v,seed,octaves):

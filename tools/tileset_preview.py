@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Tile set previews for the Options menu: three tiles fanned out like on the title screen.
 Rendered from generate_tiles.py at high resolution onto the matching crop of the menu panel.
-Run in the project directory; writes assets/preview1.rgb .. preview4.rgb (2x menu coordinates)."""
+Run in the project directory; writes assets/preview1.rgb .. preview5.rgb (2x menu coordinates)."""
 import sys; sys.path.insert(0,'tools')
 from pathlib import Path
 from PIL import Image, ImageFilter

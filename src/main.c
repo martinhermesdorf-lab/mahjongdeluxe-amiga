@@ -83,8 +83,8 @@ static UBYTE *AllocScaledRGB(ULONG n){UBYTE *p=AllocMem(n+8,MEMF_FAST|MEMF_PUBLI
 static int tileset=0,rtg=0,maximized=0,restore_x,restore_y,restore_w,restore_h;
 static UBYTE *ReadAsset(const char *name,ULONG size){FILE *f=fopen(name,"rb");UBYTE *p;if(!f)return NULL;p=AllocMem(size,MEMF_PUBLIC);if(p&&fread(p,1,size,f)!=size){FreeMem(p,size);p=NULL;}fclose(f);return p;}
 #define ATLAS_SIZE (34UL*48*60*4)
-#define TILESETS 4
-static const char *const tileset_name[TILESETS]={"CLASSIC BLUE","JADE CLASSIC","CLASSIC LILAC","MARBLED JADE"};
+#define TILESETS 5
+static const char *const tileset_name[TILESETS]={"CLASSIC BLUE","JADE CLASSIC","CLASSIC LILAC","LIGHT JADE","DARK JADE"};
 static UBYTE *atlases[TILESETS];
 static void LoadAtlases(void){int i;char name[80];for(i=0;i<TILESETS;i++){sprintf(name,"PROGDIR:assets/tileset%d.rgba",i+1);atlases[i]=ReadAsset(name,ATLAS_SIZE);Logf("Tile set %d: %s\n",i+1,atlases[i]?"OK":"unavailable");}if(!atlases[tileset]){for(i=0;i<TILESETS;i++)if(atlases[i]){tileset=i;break;}}atlas=atlases[tileset];}
 static void SwitchAtlas(void){int i,next;WaitBlit();for(i=1;i<=TILESETS;i++){next=(tileset+i)%TILESETS;if(!rtg||atlases[next]){tileset=next;atlas=atlases[next];break;}}Log("Tile set switch complete");}
@@ -485,7 +485,7 @@ static const char *const button_text[][2]={
  {"NEXT LEVEL","NÄCHSTES LEVEL"},{"REPLAY LEVEL","LEVEL WIEDERHOLEN"},{"MAIN MENU","HAUPTMENÜ"},{"SCREEN MODE","BILDSCHIRMMODUS"},
  {"MUSIC: ON","MUSIK: AN"},{"MUSIC: OFF","MUSIK: AUS"},{"SOUND: ON","EFFEKTE: AN"},{"SOUND: OFF","EFFEKTE: AUS"},
  {"KOI POND","KOI-TEICH"},{"RIVER VALLEY","FLUSSTAL"},{"STONE GARDEN","STEINGARTEN"},{"OLD SHRINE","ALTER SCHREIN"},{"FOX PRIESTESS","FUCHSPRIESTERIN"},
- {"CONTINUE","FORTSETZEN"},{"CHOOSE LEVEL","LEVEL WÄHLEN"},{"LANGUAGE: ENGLISH","SPRACHE: DEUTSCH"},{"MARBLED JADE","JADE-MARMOR"}};
+ {"CONTINUE","FORTSETZEN"},{"CHOOSE LEVEL","LEVEL WÄHLEN"},{"LANGUAGE: ENGLISH","SPRACHE: DEUTSCH"},{"LIGHT JADE","HELLE JADE"},{"DARK JADE","DUNKLE JADE"}};
 #define BUTTONS ((int)(sizeof button_text/sizeof button_text[0]))
 /* label is the English text; ph is the height of the picture where it differs from 2*h. */
 static void MenuButtonAs(struct RastPort *rp,int x,int y,int w,int h,int ph,const char *label){

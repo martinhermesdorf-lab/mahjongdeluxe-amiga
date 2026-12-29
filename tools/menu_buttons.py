@@ -13,7 +13,7 @@ FONT = '/usr/share/fonts/truetype/dejavu/DejaVuSerif-BoldItalic.ttf'
 S = 4                                                  # supersampling
 H40, MAIN = (200, 216, 175, 40), (230, 216, 300, 45)
 RECTS = ([(230, 450, 300, 35)] + [H40] * 5 + [MAIN] + [(317, 140, 125, 40)] * 3 + [(180, 195, 125, 45)] * 2
-         + [(180, 265, 190, 45), (390, 265, 189, 45), H40] + [MAIN] * 9 + [H40] * 10 + [MAIN] * 2 + [H40] * 2)
+         + [(180, 265, 190, 45), (390, 265, 189, 45), H40] + [MAIN] * 9 + [H40] * 10 + [MAIN] * 2 + [H40] * 3)
 panel = Image.open('assets/panel.png').convert('RGB')
 
 
