@@ -83,10 +83,12 @@ static UBYTE *AllocScaledRGB(ULONG n){UBYTE *p=AllocMem(n+8,MEMF_FAST|MEMF_PUBLI
 static int tileset=0,rtg=0,maximized=0,restore_x,restore_y,restore_w,restore_h;
 static UBYTE *ReadAsset(const char *name,ULONG size){FILE *f=fopen(name,"rb");UBYTE *p;if(!f)return NULL;p=AllocMem(size,MEMF_PUBLIC);if(p&&fread(p,1,size,f)!=size){FreeMem(p,size);p=NULL;}fclose(f);return p;}
 #define ATLAS_SIZE (34UL*48*60*4)
-static UBYTE *atlases[3]={NULL,NULL,NULL};
-static void LoadAtlases(void){int i;char name[80];for(i=0;i<3;i++){sprintf(name,"PROGDIR:assets/tileset%d.rgba",i+1);atlases[i]=ReadAsset(name,ATLAS_SIZE);Logf("Tile set %d: %s\n",i+1,atlases[i]?"OK":"unavailable");}if(!atlases[tileset]){for(i=0;i<3;i++)if(atlases[i]){tileset=i;break;}}atlas=atlases[tileset];}
-static void SwitchAtlas(void){int i,next;WaitBlit();for(i=1;i<=3;i++){next=(tileset+i)%3;if(!rtg||atlases[next]){tileset=next;atlas=atlases[next];break;}}Log("Tile set switch complete");}
-static void FreeAtlases(void){int i;WaitBlit();atlas=NULL;for(i=0;i<3;i++)if(atlases[i]){FreeMem(atlases[i],ATLAS_SIZE);atlases[i]=NULL;}}
+#define TILESETS 4
+static const char *const tileset_name[TILESETS]={"CLASSIC BLUE","JADE CLASSIC","CLASSIC LILAC","MARBLED JADE"};
+static UBYTE *atlases[TILESETS];
+static void LoadAtlases(void){int i;char name[80];for(i=0;i<TILESETS;i++){sprintf(name,"PROGDIR:assets/tileset%d.rgba",i+1);atlases[i]=ReadAsset(name,ATLAS_SIZE);Logf("Tile set %d: %s\n",i+1,atlases[i]?"OK":"unavailable");}if(!atlases[tileset]){for(i=0;i<TILESETS;i++)if(atlases[i]){tileset=i;break;}}atlas=atlases[tileset];}
+static void SwitchAtlas(void){int i,next;WaitBlit();for(i=1;i<=TILESETS;i++){next=(tileset+i)%TILESETS;if(!rtg||atlases[next]){tileset=next;atlas=atlases[next];break;}}Log("Tile set switch complete");}
+static void FreeAtlases(void){int i;WaitBlit();atlas=NULL;for(i=0;i<TILESETS;i++)if(atlases[i]){FreeMem(atlases[i],ATLAS_SIZE);atlases[i]=NULL;}}
 /* Selectable background pictures, 760 x 560 RGBA. Only the current one is kept in memory. */
 #define BACKGROUNDS 5
 #define BACKGROUND_SIZE (760UL*560*4)
@@ -181,7 +183,7 @@ static void LoadPrefs(void){
  if(!f)return;
  if(fscanf(f,"%15s%d%d%d%d%d%d",magic,&t,&l,&x,&y,&w,&h)!=7 || strcmp(magic,"MD0921") || t<0||t>1||l<1||l>LEVEL_COUNT||x<0||y<0||x>8192||y>8192||w<640||h<480||w>8192||h>8192){fclose(f);return;}
  for(i=0;i<LEVEL_COUNT;i++){if(fscanf(f,"%d%lu",&v,&b)!=2||v<0||v>1||b>1000000UL){fclose(f);return;}done[i]=v;scores[i]=b;}
- if(fscanf(f,"%d",&v)==1 && (v>=0 && v<3))tileset=v; if(fscanf(f,"%d",&v)==1&&(v==0||v==1))pref_full=v;
+ if(fscanf(f,"%d",&v)==1 && (v>=0 && v<TILESETS))tileset=v; if(fscanf(f,"%d",&v)==1&&(v==0||v==1))pref_full=v;
  {unsigned long m,mw,mh,md; if(fscanf(f,"%lu%lu%lu%lu",&m,&mw,&mh,&md)==4&&mw>=640&&mh>=480&&mw<=8192&&mh<=8192&&md>=15&&md<=32){pref_mode=m;pref_mw=mw;pref_mh=mh;pref_md=md;}}
  {char key[8];int m,s;fseek(f,0,SEEK_SET);while(fgets(key,sizeof key,f))if(!strncmp(key,"AUDIO ",6)){m=key[6];if(fscanf(f,"%d",&s)==1){music_on=m!='0';sound_on=s!=0;}}else if(!strncmp(key,"SCENE ",6)){if(key[6]>='0'&&key[6]<'0'+BACKGROUNDS)background=key[6]-'0';}else if(!strncmp(key,"LANG ",5))german=key[5]=='1';else if(!strncmp(key,"SHADE ",6))shadows=key[6]!='0';else if(!strncmp(key,"AGA ",4))aga_forced=key[4]=='1';}
  fclose(f); timed=t;current_level=l;pref_x=x;pref_y=y;pref_w=w;pref_h=h;memcpy(solved,done,sizeof solved);memcpy(best,scores,sizeof best);
@@ -483,7 +485,7 @@ static const char *const button_text[][2]={
  {"NEXT LEVEL","NÄCHSTES LEVEL"},{"REPLAY LEVEL","LEVEL WIEDERHOLEN"},{"MAIN MENU","HAUPTMENÜ"},{"SCREEN MODE","BILDSCHIRMMODUS"},
  {"MUSIC: ON","MUSIK: AN"},{"MUSIC: OFF","MUSIK: AUS"},{"SOUND: ON","EFFEKTE: AN"},{"SOUND: OFF","EFFEKTE: AUS"},
  {"KOI POND","KOI-TEICH"},{"RIVER VALLEY","FLUSSTAL"},{"STONE GARDEN","STEINGARTEN"},{"OLD SHRINE","ALTER SCHREIN"},{"FOX PRIESTESS","FUCHSPRIESTERIN"},
- {"CONTINUE","FORTSETZEN"},{"CHOOSE LEVEL","LEVEL WÄHLEN"},{"LANGUAGE: ENGLISH","SPRACHE: DEUTSCH"}};
+ {"CONTINUE","FORTSETZEN"},{"CHOOSE LEVEL","LEVEL WÄHLEN"},{"LANGUAGE: ENGLISH","SPRACHE: DEUTSCH"},{"MARBLED JADE","JADE-MARMOR"}};
 #define BUTTONS ((int)(sizeof button_text/sizeof button_text[0]))
 /* label is the English text; ph is the height of the picture where it differs from 2*h. */
 static void MenuButtonAs(struct RastPort *rp,int x,int y,int w,int h,int ph,const char *label){
@@ -502,7 +504,7 @@ static void MenuButton(struct RastPort *rp,int x,int y,int w,int h,const char *l
 static void TileSetChoice(struct RastPort *rp){
  char name[24];
  sprintf(name,"preview%d.rgb",tileset+1);MenuArt(rp,name,350,196,200,113,175,98);
- MenuButton(rp,200,216,175,40,tileset==0?"CLASSIC BLUE":tileset==1?"JADE CLASSIC":"CLASSIC LILAC");
+ MenuButton(rp,200,216,175,40,tileset_name[tileset]);
 }
 /* Small picture of the current background and its button, right of the tile set. */
 static void BackgroundChoice(struct RastPort *rp){
