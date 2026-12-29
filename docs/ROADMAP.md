@@ -25,7 +25,7 @@
 - [x] Test on real hardware: Amiga with PiStorm, done by the project owner on 28 December 2026. No original 68030 is available.
 - [x] Final regression tests, free memory measured after sound start.
 - [x] V1.0 prepared: version, texts, Aminet package.
-- [ ] Review the licence note for the ChatGPT pictures (Koi Pond, Stone Garden, Old Shrine, Fox Priestess) before release.
+- [ ] Review the licence note for the ChatGPT pictures (Koi Pond, Stone Garden, Old Shrine, Fox Priestess, Golden Dragon) before release.
 - [ ] Author name and e-mail address for the Aminet readme.
 - [x] libnix runtime: public domain according to its Aminet readme.
 - [ ] V1.0: public GitHub and Aminet release after clearance.

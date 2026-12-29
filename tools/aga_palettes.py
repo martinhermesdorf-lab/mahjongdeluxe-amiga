@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Palettes for the AGA screen: assets/aga0.pal (title) to aga5.pal (backgrounds 1 to 5).
+"""Palettes for the AGA screen: assets/aga0.pal (title) to aga6.pal (backgrounds 1 to 6).
 
 Run from the repository root; needs numpy and Pillow. Each file holds 256 RGB colours and, for
 every 15 bit colour rrrrrgggggbbbbb, the pen that comes closest (768 + 32768 bytes).
@@ -74,6 +74,6 @@ if __name__ == '__main__':
     ui = [sample(np.concatenate([raw(f'tileset{i}.rgba', 4) for i in (1, 2, 3, 4, 5)]), 42000),
           sample(raw('panel.rgb', 3), 7000), sample(raw('mb15.rgb', 3), 5000), sample(hud(), 5000), sample(gold, 2500)]
     (A / 'aga0.pal').write_bytes(build(sample(raw('title.rgb', 3), 60000)))
-    for n in range(5):
+    for n in range(6):
         picture = sample(raw(f'background{n + 1 if n else ""}.rgba', 4), 34000)
         (A / f'aga{n + 1}.pal').write_bytes(build(np.concatenate([picture] + ui)))

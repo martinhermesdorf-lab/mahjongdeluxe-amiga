@@ -90,10 +90,10 @@ static void LoadAtlases(void){int i;char name[80];for(i=0;i<TILESETS;i++){sprint
 static void SwitchAtlas(void){int i,next;WaitBlit();for(i=1;i<=TILESETS;i++){next=(tileset+i)%TILESETS;if(!rtg||atlases[next]){tileset=next;atlas=atlases[next];break;}}Log("Tile set switch complete");}
 static void FreeAtlases(void){int i;WaitBlit();atlas=NULL;for(i=0;i<TILESETS;i++)if(atlases[i]){FreeMem(atlases[i],ATLAS_SIZE);atlases[i]=NULL;}}
 /* Selectable background pictures, 760 x 560 RGBA. Only the current one is kept in memory. */
-#define BACKGROUNDS 5
+#define BACKGROUNDS 6
 #define BACKGROUND_SIZE (760UL*560*4)
-static const char *const background_name[BACKGROUNDS]={"KOI POND","RIVER VALLEY","STONE GARDEN","OLD SHRINE","FOX PRIESTESS"};
-static const char *const background_name_de[BACKGROUNDS]={"KOI-TEICH","FLUSSTAL","STEINGARTEN","ALTER SCHREIN","FUCHSPRIESTERIN"};
+static const char *const background_name[BACKGROUNDS]={"KOI POND","RIVER VALLEY","STONE GARDEN","OLD SHRINE","FOX PRIESTESS","GOLDEN DRAGON"};
+static const char *const background_name_de[BACKGROUNDS]={"KOI-TEICH","FLUSSTAL","STEINGARTEN","ALTER SCHREIN","FUCHSPRIESTERIN","GOLDDRACHE"};
 static int background=0;
 static int shadows=1;                          /* tiles throw shadows, D switches */
 static int ReadBackground(int n){
@@ -485,7 +485,7 @@ static const char *const button_text[][2]={
  {"NEXT LEVEL","NÄCHSTES LEVEL"},{"REPLAY LEVEL","LEVEL WIEDERHOLEN"},{"MAIN MENU","HAUPTMENÜ"},{"SCREEN MODE","BILDSCHIRMMODUS"},
  {"MUSIC: ON","MUSIK: AN"},{"MUSIC: OFF","MUSIK: AUS"},{"SOUND: ON","EFFEKTE: AN"},{"SOUND: OFF","EFFEKTE: AUS"},
  {"KOI POND","KOI-TEICH"},{"RIVER VALLEY","FLUSSTAL"},{"STONE GARDEN","STEINGARTEN"},{"OLD SHRINE","ALTER SCHREIN"},{"FOX PRIESTESS","FUCHSPRIESTERIN"},
- {"CONTINUE","FORTSETZEN"},{"CHOOSE LEVEL","LEVEL WÄHLEN"},{"LANGUAGE: ENGLISH","SPRACHE: DEUTSCH"},{"LIGHT JADE","HELLE JADE"},{"DARK JADE","DUNKLE JADE"}};
+ {"CONTINUE","FORTSETZEN"},{"CHOOSE LEVEL","LEVEL WÄHLEN"},{"LANGUAGE: ENGLISH","SPRACHE: DEUTSCH"},{"LIGHT JADE","HELLE JADE"},{"DARK JADE","DUNKLE JADE"},{"GOLDEN DRAGON","GOLDDRACHE"}};
 #define BUTTONS ((int)(sizeof button_text/sizeof button_text[0]))
 /* label is the English text; ph is the height of the picture where it differs from 2*h. */
 static void MenuButtonAs(struct RastPort *rp,int x,int y,int w,int h,int ph,const char *label){

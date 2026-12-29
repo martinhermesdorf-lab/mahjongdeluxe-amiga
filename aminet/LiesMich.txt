@@ -62,5 +62,5 @@ Mitwirkende
   Soundplayer: PFPlayer (PaulaFrame) von Foxman
   https://github.com/Foxxxxman/pfplayer
   Schrift: DejaVu
-  Titelbild, Koi Pond, Stone Garden, Old Shrine und Fox Priestess: mit ChatGPT
-  erzeugt
+  Titelbild, Koi Pond, Stone Garden, Old Shrine, Fox Priestess und
+  Golden Dragon: mit ChatGPT erzeugt
