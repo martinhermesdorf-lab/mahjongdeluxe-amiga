@@ -1,4 +1,4 @@
-Mahjong Deluxe 1.0
+Mahjong Deluxe 1.1
 ==================
 
 Requirements
@@ -41,6 +41,15 @@ If something goes wrong
   of the program, or type MahjongDeluxe AGA in a Shell.
   To start from scratch, delete MahjongDeluxe0921.save, MahjongDeluxe0921.bak
   and MahjongDeluxe.game.
+
+Changes in 1.1
+  - The tiles cast shadows, so the layers are easier to tell apart. The key D
+    switches the shadows on and off.
+  - Two new tile sets of marbled jade: Light Jade and Dark Jade.
+  - New background: Golden Dragon.
+  - Much faster on a 68030, above all on the AGA screen: title, menus, start of
+    a level, shuffle and clicks on tiles.
+  - Fixed: dark rectangles around some German buttons in the options.
 
 Other icons
   The drawer "Icons" holds a MagicWB and a GlowIcons set. The MagicWB icons
