@@ -2,9 +2,9 @@
 """Game files of the selectable backgrounds, from the pictures in tools/.
 
 Run in the project directory; needs Pillow and DejaVu Serif Bold Italic. Writes
-  assets/background2.rgba .. background5.rgba the pictures, 760 x 560 RGBA
-  assets/scene1.rgb .. scene5.rgb             small pictures for the Options menu
-  assets/preview1.rgb .. preview3.rgb         see tileset_preview.py
+  assets/background2.rgba .. background6.rgba the pictures, 760 x 560 RGBA
+  assets/scene1.rgb .. scene6.rgb             small pictures for the Options menu
+  assets/preview1.rgb .. preview5.rgb         see tileset_preview.py
   assets/mb1.rgb .. mb3.rgb, mb29.rgb .. 33   buttons, see options_buttons.py
 """
 import runpy
@@ -18,7 +18,8 @@ Q = 4                                   # supersampling
 
 # source picture and the left and upper edge of the part that is used, in source pixels
 PICTURES = (('mountain-source.png', 0, 0),
-            ('stonegarden-source.jpg', 72, 0), ('oldshrine-source.png', 0, 6), ('priestess-source.png', 50, 0))
+            ('stonegarden-source.jpg', 72, 0), ('oldshrine-source.png', 0, 6), ('priestess-source.png', 50, 0),
+            ('dragon-source.png', 0, 0))
 for number, (name, left, top) in enumerate(PICTURES, 2):
     im = Image.open(f'tools/{name}').convert('RGB')
     scale = min(im.width / W, im.height / H)
@@ -27,7 +28,7 @@ for number, (name, left, top) in enumerate(PICTURES, 2):
     Path(f'assets/background{number}.rgba').write_bytes(im.tobytes())
 
 panel = Image.open('assets/panel.png').convert('RGB')
-for number, name in enumerate(['background'] + [f'background{k}' for k in range(2, 6)], 1):
+for number, name in enumerate(['background'] + [f'background{k}' for k in range(2, 7)], 1):
     out = panel.crop((X - 148, Y - 58, X - 148 + PW, Y - 58 + PH)).resize((PW * Q, PH * Q), Image.Resampling.BICUBIC)
     pic = Image.frombytes('RGBA', (W, H), Path(f'assets/{name}.rgba').read_bytes()).convert('RGB')
     pic = pic.resize((PW * Q, PH * Q), Image.Resampling.LANCZOS)

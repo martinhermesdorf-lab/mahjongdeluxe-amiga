@@ -58,5 +58,5 @@ Credits
   Sound player: PFPlayer (PaulaFrame) by Foxman
   https://github.com/Foxxxxman/pfplayer
   Lettering: DejaVu fonts
-  Title screen, Koi Pond, Stone Garden, Old Shrine and Fox Priestess:
-  generated with ChatGPT
+  Title screen, Koi Pond, Stone Garden, Old Shrine, Fox Priestess and
+  Golden Dragon: generated with ChatGPT

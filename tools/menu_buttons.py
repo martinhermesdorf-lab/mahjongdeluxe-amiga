@@ -12,8 +12,11 @@ from PIL import Image, ImageDraw, ImageFont
 FONT = '/usr/share/fonts/truetype/dejavu/DejaVuSerif-BoldItalic.ttf'
 S = 4                                                  # supersampling
 H40, MAIN = (200, 216, 175, 40), (230, 216, 300, 45)
+# Buttons that change in place need the marble of their own place, otherwise a rectangle shows.
+MUSIC, SOUND, SCENE = (200, 264, 175, 40), (385, 264, 175, 40), (385, 216, 175, 40)
 RECTS = ([(230, 450, 300, 35)] + [H40] * 5 + [MAIN] + [(317, 140, 125, 40)] * 3 + [(180, 195, 125, 45)] * 2
-         + [(180, 265, 190, 45), (390, 265, 189, 45), H40] + [MAIN] * 9 + [H40] * 10 + [MAIN] * 2 + [H40])
+         + [(180, 265, 190, 45), (390, 265, 189, 45), H40] + [MAIN] * 9 + [H40] + [MUSIC] * 2 + [SOUND] * 2 + [SCENE] * 5
+         + [MAIN] * 2 + [H40] * 3 + [SCENE])
 panel = Image.open('assets/panel.png').convert('RGB')
 
 
