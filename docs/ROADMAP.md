@@ -22,10 +22,12 @@
 - [x] V0.9.33: AGA fallback screen, 640 x 512 in 256 colours.
 - [x] V0.9.34: wrong colours on the AGA screen fixed.
 - [x] V0.9.35: one level selection only, the one with previews.
-- [x] Test on real hardware: Amiga with PiStorm, done by the project owner on 28 December 2026. No original 68030 is available.
+- [x] Test on real hardware: Amiga with PiStorm, done by the project owner on 28 December 2026.
 - [x] Final regression tests, free memory measured after sound start.
 - [x] V1.0 prepared: version, texts, Aminet package.
 - [ ] Review the licence note for the ChatGPT pictures (Koi Pond, Stone Garden, Old Shrine, Fox Priestess, Golden Dragon) before release.
-- [ ] Author name and e-mail address for the Aminet readme.
+- [x] Author name and e-mail address for the Aminet readme.
 - [x] libnix runtime: public domain according to its Aminet readme.
-- [ ] V1.0: public GitHub and Aminet release after clearance.
+- [x] V1.0: public GitHub and Aminet release.
+- [x] V1.1: tile shadows, two jade tile sets, Golden Dragon background, much faster on a 68030; tested by the project owner on a real 68030 with 16 MB and AGA and with PiStorm.
+- [ ] V1.1: Aminet upload.

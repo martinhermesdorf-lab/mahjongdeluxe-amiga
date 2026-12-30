@@ -13,7 +13,7 @@ from PIL import Image, ImageDraw
 from icon_art import glow, magicwb
 
 NAME = 'MahjongDeluxe'
-VERSION = '1.0'
+VERSION = '1.1'
 WB = [(170, 170, 170), (0, 0, 0), (255, 255, 255), (102, 136, 187)]   # Workbench 2.x+ pens
 SIZE = 56
 

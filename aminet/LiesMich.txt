@@ -1,4 +1,4 @@
-Mahjong Deluxe 1.0
+Mahjong Deluxe 1.1
 ==================
 
 Voraussetzungen
@@ -44,6 +44,15 @@ Wenn etwas nicht klappt
   Klammern um das Merkmal (AGA) oder gib in einer Shell MahjongDeluxe AGA ein.
   Ganz von vorn beginnst du, indem du MahjongDeluxe0921.save,
   MahjongDeluxe0921.bak und MahjongDeluxe.game löschst.
+
+Neu in 1.1
+  - Die Steine werfen Schatten, so sind die Ebenen besser zu unterscheiden. Die
+    Taste D schaltet die Schatten ein und aus.
+  - Zwei neue Steinsets aus marmorierter Jade: Helle Jade und Dunkle Jade.
+  - Neuer Hintergrund: Golddrache.
+  - Deutlich schneller auf einem 68030, vor allem auf dem AGA-Bildschirm:
+    Titelbild, Menüs, Levelstart, Mischen und Klicks auf Steine.
+  - Behoben: dunkle Rechtecke um einige deutsche Knöpfe in den Optionen.
 
 Andere Icons
   In der Schublade "Icons" liegen ein Satz im MagicWB-Stil und einer im Stil
