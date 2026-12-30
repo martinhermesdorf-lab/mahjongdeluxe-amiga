@@ -3,6 +3,8 @@ run.py                  Emulierter 68030 (amitools/vamos) mit nachgebildeter Int
                         spielt automatisch und macht Screenshots
 t.sh                    Startet einen Testlauf: bash t.sh 0.9.23 full|mode|p96|hd|prev|restart|nomode|menu|mkey|bg|bg2|bgmiss|bgall|new|resume
 mont.py                 Setzt Screenshots zu einer Uebersicht zusammen
+PROF=1 (Umgebung)      Rechenzeit des 68030 je Ereignis; PROF=<Ausgabe von nm -n> auch je Funktion.
+                        Szenario "speed": Titel, Menue, Levelstart, Zuege, Mischen. run.py braucht numpy.
 cybergraphics_lib.fd    gehoert nach amitools/data/fd/
 toolchain_build.sh      Aufruf, mit dem die GCC-Toolchain gebaut wurde
 VERSIONEN.txt           Verwendete Quellstaende und Python-Pakete

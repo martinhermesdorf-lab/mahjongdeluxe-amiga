@@ -1,5 +1,6 @@
 """Mini RTG Amiga: vamos (68030 core) + fake intuition/graphics/cybergraphics."""
 import sys,struct,zlib,time
+import numpy as np
 from amitools.vamos.libcore import LibImpl
 from amitools.vamos.lib.ExecLibrary import ExecLibrary
 from amitools.vamos.lib.LibList import vamos_libs
@@ -15,13 +16,53 @@ class Scr: pass
 def mkscr(ctx,W,H,D):
     o=Scr(); o.W,o.H,o.D=W,H,D; o.fb=bytearray(W*H*3); o.pens=0; o.pal=None
     o.addr=alloc(ctx,400,'Screen'); ctx.mem.w16(o.addr+12,W); ctx.mem.w16(o.addr+14,H); o.cm=alloc(ctx,64,'CM'); ctx.mem.w32(o.addr+48,o.cm)
+    o.planes=None
     o.bm=alloc(ctx,64,'BM'); ctx.mem.w32(o.addr+84+4,o.bm); st.scrs[o.addr]=o; return o
 st.scrs={}; st.wb=None; st.choice=None; st.avail=set() if NORTG else {0x50011000,0x50021000}
 if 'NOAGA' not in os.environ: st.avail|=set(AGA)
 def cur(): return st.wins[-1]['s']
+# PROF=1: cycles of the emulated CPU for every event (memory and disk are not modelled), CurrentTime follows them.
+# PROF=file with 'nm -n' output: also the functions that used them.
+PROF=os.environ.get('PROF'); CLK=50e6; pf=dict(cyc=0,wcp=0,cgx=0,ev='start',last=(0,0,0),fn={},all={})
+if PROF:
+    from amitools.vamos.machine.machine import Machine
+    import bisect
+    syms=[(int(l.split()[0],16),l.split()[2]) for l in open(PROF) if l.split()[1] in 'tT'] if os.path.exists(PROF) else []
+    adr=[a for a,_ in syms]; org=Machine.execute
+    def execute(self,n=1000):
+        if syms and not getattr(st,'base',0):
+            code=open([a for a in sys.argv if a.endswith('.exe')][0],'rb').read(); i=code.index(b'\0\0\x03\xe9')+8
+            m=bytes(self.mem.r_block(0,0x20000)).find(code[i+0x1c:i+0x24]); st.base=m-0x1c if m>0 else 0; print('base',hex(st.base))
+        er=org(self,min(n,20000)); pf['cyc']+=er.cycles; k=(self.cpu.r_pc(),); pf['fn'][k[0]]=pf['fn'].get(k[0],0)+er.cycles; return er
+    Machine.execute=execute
+def prof(ev):
+    a,b,c=pf['last']; d=(pf['cyc']-a,pf['wcp']-b,pf['cgx']-c)
+    if d[0]>200000: print('PROF %-24s %7.0f ms  chunky %7d px  rgb %7d px'%(pf['ev'],d[0]/CLK*1e3,d[1],d[2]))
+    if syms and d[0]>200000:
+        f={}
+        for pc,n in pf['fn'].items():
+            i=bisect.bisect_right(adr,pc-st.base)-1; k=syms[i][1] if 0<=i and pc-st.base<adr[-1]+4000 else 'rom'; f[k]=f.get(k,0)+n
+        print('     '+'  '.join('%s %.0f'%(k,n/CLK*1e3) for k,n in sorted(f.items(),key=lambda x:-x[1])[:9]))
+    pf['fn']={}; pf['ev']=ev; pf['last']=(pf['cyc'],pf['wcp'],pf['cgx'])
 OUT=sys.argv[1]
+def planar(ctx,o):
+    """a real 8 plane bitmap: the game may write it without the operating system"""
+    o.bpr=o.W//8; o.planes=[alloc(ctx,o.bpr*o.H,'plane') for _ in range(8)]; o.mem=ctx.mem
+    ctx.mem.w16(o.bm,o.bpr); ctx.mem.w16(o.bm+2,o.H); ctx.mem.w8(o.bm+5,8)
+    for i,p in enumerate(o.planes): ctx.mem.w32(o.bm+8+4*i,p)
+def sync(o):
+    if not o.planes: return
+    d=np.stack([np.unpackbits(np.frombuffer(bytes(o.mem.r_block(p,o.bpr*o.H)),np.uint8)) for p in o.planes]).astype(np.uint8)
+    out=sum(d[k]<<k for k in range(8)); o.fb[:]=np.frombuffer(b''.join(o.pal),np.uint8).reshape(256,3)[out].tobytes()
+def pset(o,x,y,pens):
+    """write rows of pens (h x w) into the planes"""
+    h,w=pens.shape
+    if x<0 or y<0 or x+w>o.W or y+h>o.H: warn('outside AGA screen')
+    for k,p in enumerate(o.planes):
+        m=o.mem.r_block(p+y*o.bpr,h*o.bpr); a=np.unpackbits(np.frombuffer(bytes(m),np.uint8)).reshape(h,o.W)
+        a[:,x:x+w]=pens>>k&1; o.mem.w_block(p+y*o.bpr,np.packbits(a).tobytes())
 def shot(name):
-    o=cur(); fb,SW,SH=o.fb,o.W,o.H
+    o=cur(); sync(o); fb,SW,SH=o.fb,o.W,o.H
     raw=b''.join(b'\0'+bytes(fb[y*SW*3:(y+1)*SW*3]) for y in range(SH))
     def ch(t,d): return struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d))
     open(f'{OUT}/{name}.png','wb').write(b'\x89PNG\r\n\x1a\n'+ch(b'IHDR',struct.pack('>IIBBBBB',SW,SH,8,2,0,0,0))+ch(b'IDAT',zlib.compress(raw,3))+ch(b'IEND',b''))
@@ -47,6 +88,9 @@ def colour(o,p):
     return bytes(st.pens[p]) if p<len(st.pens) else b'\0\0\0'
 def fill(w,a,b,c,d,p):
     if c<a or d<b: warn('RectFill inverted %d %d %d %d'%(a,b,c,d)); return
+    if w['s'].planes:
+        pset(w['s'],a,b,np.full((d-b+1,c-a+1),p&255,np.uint8))
+        return
     row=colour(w['s'],p)*(c-a+1)
     for y in range(b,d+1): hspan(w,a,y,row)
 class Gfx(LibImpl):
@@ -54,7 +98,7 @@ class Gfx(LibImpl):
     def GetBitMapAttr(self,ctx,bm,a):
         o=[o for o in st.scrs.values() if o.bm==bm]
         if not o: warn('GetBitMapAttr on dead bitmap'); return 0
-        return {0:o[0].H,8:o[0].W,4:o[0].D}.get(a,0)
+        return {0:o[0].H,8:o[0].W,4:o[0].D,12:8 if o[0].planes and 'NODIRECT' not in os.environ else 0}.get(a,0)
     def ModeNotAvailable(self,ctx,m): return 0 if m in st.avail else 1
     def GetDisplayInfoData(self,ctx,h,buf,size,tag,mid):
         if tag!=0x80001000 or mid not in st.avail: return 0
@@ -77,7 +121,7 @@ class Gfx(LibImpl):
     def LoadRGB32(self,ctx,vp,t):
         o=st.scrs[vp-44]; n,first=ctx.mem.r16(t),ctx.mem.r16(t+2)
         if (n,first)!=(256,0) or ctx.mem.r32(t+4+256*12): warn('LoadRGB32 table')
-        if any(o.fb): warn('palette changed under a visible picture')
+        if any(any(o.mem.r_block(p,o.bpr*o.H)) for p in o.planes): warn('palette changed under a visible picture')
         o.pal=[bytes(ctx.mem.r32(t+4+i*12+c*4)>>24 for c in range(3)) for i in range(256)]
     def RectFill(self,ctx,rp,a,b,c,d):
         w=rp_win(rp); st.blit=True      # the blitter may still run when this returns
@@ -95,12 +139,16 @@ class Gfx(LibImpl):
     def WriteChunkyPixels(self,ctx,rp,xs,ys,xe,ye,arr,bpr):
         if getattr(st,'blit',False): warn('WriteChunkyPixels while the blitter may still fill')
         w=rp_win(rp); st.wcp=getattr(st,'wcp',0)+1
+        pf['wcp']+=(xe-xs+1)*(ye-ys+1)
+        if w['s'].planes:
+            pset(w['s'],xs,ys,np.frombuffer(bytes(ctx.mem.r_block(arr,(ye-ys+1)*bpr)),np.uint8).reshape(-1,bpr)[:,:xe-xs+1])
+            return
         for y in range(ys,ye+1):
             hspan(w,xs,y,b''.join(colour(w['s'],p) for p in ctx.mem.r_block(arr+(y-ys)*bpr,xe-xs+1)))
 class Cgx(LibImpl):
     def get_version(self): return 0 if NORTG else 41
     def WritePixelArray(self,ctx,src,sx,sy,mod,rp,x,y,w,h,fmt):
-        win=rp_win(rp); mod&=0xffff; x=s16(x);y=s16(y);w&=0xffff;h&=0xffff;fmt&=0xff; st.writes+=1
+        win=rp_win(rp); mod&=0xffff; x=s16(x);y=s16(y);w&=0xffff;h&=0xffff;fmt&=0xff; st.writes+=1; pf['cgx']+=w*h
         if sx&0xffff or sy&0xffff: warn('src offset')
         if fmt not in(0,1): warn('fmt %d'%fmt); return 0
         bpp=3+fmt; d=bytes(ctx.mem.r_block(src,mod*(h-1)+w*bpp))
@@ -113,7 +161,7 @@ class Cgx(LibImpl):
         return w*h
 class Intui(LibImpl):
     def CurrentTime(self,ctx,s,m):
-        t=time.time()+getattr(st,'skew',0); ctx.mem.w32(s,int(t)); ctx.mem.w32(m,int(t%1*1e6))
+        t=(pf['cyc']/CLK+1e9 if PROF else time.time())+getattr(st,'skew',0); ctx.mem.w32(s,int(t)); ctx.mem.w32(m,int(t%1*1e6))
     def OpenWindowTagList(self,ctx,nw,tags):
         t={}
         while True:
@@ -147,7 +195,7 @@ class Intui(LibImpl):
             if (t[3],t[4],t[5])!=(640,512,8): warn('AGA screen size')
         elif t[5]!=st.mdepth: warn('SCREEN DEPTH %d BUT MODE IS %d'%(t[5],st.mdepth))
         o=mkscr(ctx,t[3],t[4],t[5])
-        if t[0x12] in AGA: o.pal=[b'\0\0\0']*256
+        if t[0x12] in AGA: o.pal=[b'\0\0\0']*256; planar(ctx,o)
         return o.addr
     def CloseScreen(self,ctx,a):
         o=st.scrs.get(a)
@@ -187,6 +235,8 @@ class Exec(ExecLibrary):
                 ctxpos=0
                 try: ev=next(st.script)
                 except StopIteration: ev=('close',)
+                if PROF and ev: prof(ev[0]+' '+' '.join(repr(x) for x in ev[1:]))
+                if PROF and ev is None: prof('idle')
                 if ev is None: return 0
                 m=getattr(st,'msg',None) or alloc(ctx,52,'IMsg'); st.msg=m
                 cls,code,x,y={'close':(0x200,0,0,0),'tick':(0x400000,0,0,0),'refresh':(4,0,0,0),'size':(2,0,0,0)}.get(ev[0],(0,0,0,0))
@@ -250,7 +300,7 @@ def sc_restart():
 def sc_nomode():
     st.avail-={0x50011000,0x50021000}; yield('key',' '); yield None; shot('n1'); yield('close',)
 sc_hd0=sc_p0=None
-script={'full':sc_full,'mode':sc_mode,'restart':sc_restart,'nomode':sc_nomode,'hd':sc_hd0,'p96':sc_p0,'prev':sc_p0,'snd':sc_p0,'menu':sc_p0,'mkey':sc_p0,'bg':sc_p0,'bg2':sc_p0,'bgmiss':sc_p0,'bgall':sc_p0,'new':sc_p0,'resume':sc_p0,'aga':sc_p0}[sys.argv[2]]
+script={'full':sc_full,'mode':sc_mode,'restart':sc_restart,'nomode':sc_nomode,'hd':sc_hd0,'p96':sc_p0,'prev':sc_p0,'snd':sc_p0,'menu':sc_p0,'mkey':sc_p0,'bg':sc_p0,'bg2':sc_p0,'bgmiss':sc_p0,'bgall':sc_p0,'new':sc_p0,'resume':sc_p0,'aga':sc_p0,'speed':sc_p0}[sys.argv[2]]
 if sys.argv[2]=='nomode': st.avail-={0x50011000,0x50021000}
 def sc_hd():
     yield('key',' '); yield None
@@ -333,6 +383,13 @@ def sc_aga():
     yield from play('aga',6); yield('key','b'); yield None; shot('a9_brett2'); yield('key','\x01'); yield None; shot('aa_strg_a'); yield from play('danach',2)
     yield('key','f'); yield None; shot('ab_f'); yield('key','\x01'); yield None; yield('key','\x1b'); yield None; shot('ac_ende'); yield('close',)
 if sys.argv[2]=='aga': script=sc_aga
+def sc_speed():
+    """what a player does most, for PROF"""
+    yield None; shot('s0_title'); yield('key',' '); yield None; shot('s1_menu'); yield MN(2); yield None; shot('s2_options')
+    yield L(300,235); yield None; shot('s3_set'); yield L(470,235); yield None; shot('s4_background')
+    yield L(300,460); yield None; yield MN(1); yield None; shot('s5_levels'); yield L(500,420); yield None; shot('s6_levels2'); yield L(500,420); yield L(230,114); yield cell(0); yield None; shot('s7_board')
+    yield from play('speed',3); yield None; shot('s8_moves'); yield('key','u'); yield None; yield('key','s'); yield None; shot('s9_shuffled'); yield('close',)
+if sys.argv[2]=='speed': script=sc_speed
 st.script=script()
 t=time.time()
 rc=vm.main(cfg_files=[],args=sys.argv[3:])

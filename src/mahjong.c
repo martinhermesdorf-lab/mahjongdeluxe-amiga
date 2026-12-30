@@ -2,6 +2,7 @@
 #include "mahjong.h"
 #include "levels.h"
 #include <stdlib.h>
+#include <string.h>
 
 /*
  * Mahjong Deluxe 0.3 level engine.
@@ -71,19 +72,78 @@ int MahjongRemove(Tile tiles[TILE_COUNT], int a, int b)
     return 1;
 }
 
-int MahjongFindHint(const Tile tiles[TILE_COUNT], int *a, int *b)
+/* The free tiles, kept up to date while tiles are taken away one after the other. Every tile
+ * knows the tiles it lies on or touches, so taking it away costs a few steps instead of a
+ * comparison of all tiles with all others: on a 68030 that is what makes a new level quick. */
+#define GRID_X 36
+#define GRID_Y 20
+#define GRID_Z 8
+#define TOUCHES (TILE_COUNT*(4*(GRID_Z-1)+4))
+static unsigned char cover[TILE_COUNT], at_left[TILE_COUNT], at_right[TILE_COUNT], is_free[TILE_COUNT];
+static unsigned char touch[TOUCHES], touch_kind[TOUCHES]; /* tile below / tile on its left / on its right */
+static short touch_first[TILE_COUNT+1];
+static void set_free(int i) { is_free[i]=!cover[i] && (!at_left[i] || !at_right[i]); }
+
+static int free_begin(const Tile tiles[TILE_COUNT])
 {
-    int i,j;
-    if (!a || !b) return 0;
+    static unsigned char grid[GRID_Z][GRID_Y][GRID_X]; /* tile number+1 at its corner, 2 and 1 cells margin */
+    int i,z,dy,n=0; const unsigned char *p;
+    memset(grid,0,sizeof grid);
+    memset(cover,0,sizeof cover); memset(at_left,0,sizeof at_left); memset(at_right,0,sizeof at_right); memset(is_free,0,sizeof is_free);
+    for (i=0;i<TILE_COUNT;i++) if (!tiles[i].removed) {
+        if (tiles[i].x<0 || tiles[i].x>GRID_X-5 || tiles[i].y<0 || tiles[i].y>GRID_Y-3 || tiles[i].layer<0 || tiles[i].layer>=GRID_Z) return 0;
+        grid[tiles[i].layer][tiles[i].y+1][tiles[i].x+2]=i+1;
+    }
     for (i=0;i<TILE_COUNT;i++) {
-        if (!MahjongIsFree(tiles,i)) continue;
-        for (j=i+1;j<TILE_COUNT;j++) {
-            if (MahjongIsFree(tiles,j) && MahjongMatch(tiles,i,j)) {
-                *a=i; *b=j; return 1;
+        touch_first[i]=n;
+        if (tiles[i].removed) continue;
+        for (dy=0;dy<3;dy++) {
+            p=&grid[tiles[i].layer][tiles[i].y+dy][tiles[i].x+2];
+            if (p[-2]) { touch[n]=p[-2]-1; touch_kind[n++]=1; at_right[p[-2]-1]++; }
+            if (p[2]) { touch[n]=p[2]-1; touch_kind[n++]=2; at_left[p[2]-1]++; }
+            for (z=0;z<tiles[i].layer;z++) {
+                p=&grid[z][tiles[i].y+dy][tiles[i].x+2];
+                if (p[-1]) { touch[n]=p[-1]-1; touch_kind[n++]=0; cover[p[-1]-1]++; }
+                if (p[0]) { touch[n]=p[0]-1; touch_kind[n++]=0; cover[p[0]-1]++; }
+                if (p[1]) { touch[n]=p[1]-1; touch_kind[n++]=0; cover[p[1]-1]++; }
             }
         }
     }
-    return 0;
+    touch_first[TILE_COUNT]=n;
+    for (i=0;i<TILE_COUNT;i++) if (!tiles[i].removed) set_free(i);
+    return 1;
+}
+
+/* Take tile i, which must still be there, away. */
+static void free_remove(Tile tiles[TILE_COUNT], int i)
+{
+    int k,j;
+    tiles[i].removed=1; is_free[i]=0;
+    for (k=touch_first[i];k<touch_first[i+1];k++) {
+        j=touch[k];
+        if (touch_kind[k]==0) cover[j]--; else if (touch_kind[k]==1) at_right[j]--; else at_left[j]--;
+        if (!tiles[j].removed) set_free(j);
+    }
+}
+
+/* First free tile that has a free partner, and the first partner after it. */
+static int free_pair(const Tile tiles[TILE_COUNT], int *a, int *b)
+{
+    short first[TILE_COUNT/2]; int i,best=TILE_COUNT,mate=0;
+    memset(first,0,sizeof first);
+    for (i=0;i<TILE_COUNT;i++) if (is_free[i]) {
+        short *f=&first[tiles[i].type];
+        if (!*f) *f=i+1;
+        else if (*f>0) { if (*f-1<best) { best=*f-1; mate=i; } *f=-1; }
+    }
+    if (best==TILE_COUNT) return 0;
+    *a=best; *b=mate; return 1;
+}
+
+int MahjongFindHint(const Tile tiles[TILE_COUNT], int *a, int *b)
+{
+    if (!a || !b || !free_begin(tiles)) return 0;
+    return free_pair(tiles,a,b);
 }
 
 int MahjongRemaining(const Tile tiles[TILE_COUNT])
@@ -124,14 +184,15 @@ static void make_geometry(Tile tiles[TILE_COUNT], int level)
 static int create_solution_types(Tile tiles[TILE_COUNT], unsigned long seed)
 {
     Tile work[TILE_COUNT];
-    int order[TILE_COUNT], used[TILE_COUNT];
+    int order[TILE_COUNT];
     int remaining=MahjongRemaining(tiles), step=0, i,j,a,b;
     unsigned long rnd=seed;
-    for (i=0;i<TILE_COUNT;i++) { work[i]=tiles[i]; used[i]=0; }
+    for (i=0;i<TILE_COUNT;i++) work[i]=tiles[i];
+    if (!free_begin(work)) return 0;
     while (remaining>0) {
         int free_list[TILE_COUNT], count=0;
         for (i=0;i<TILE_COUNT;i++)
-            if (!used[i] && MahjongIsFree(work,i)) free_list[count++]=i;
+            if (is_free[i]) free_list[count++]=i;
         if (count<2) return 0;
         /* Deterministically vary which currently-free pair is peeled. */
         a=(int)(next_random(&rnd)%(unsigned long)count);
@@ -139,8 +200,7 @@ static int create_solution_types(Tile tiles[TILE_COUNT], unsigned long seed)
         if (b>=a) b++;
         i=free_list[a]; j=free_list[b];
         order[step++]=i; order[step++]=j;
-        used[i]=used[j]=1;
-        work[i].removed=1; work[j].removed=1;
+        free_remove(work,i); free_remove(work,j);
         remaining-=2;
     }
     /* Pair numbers are assigned in solution order, with level-dependent
@@ -188,9 +248,9 @@ int MahjongValidateLevel(const Tile tiles[TILE_COUNT])
     Tile work[TILE_COUNT];
     int i,steps=0,a,b;
     for (i=0;i<TILE_COUNT;i++) work[i]=tiles[i];
-    while (MahjongRemaining(work)>0 && steps<TILE_COUNT/2) {
-        if (!MahjongFindHint(work,&a,&b)) return 0;
-        if (!MahjongRemove(work,a,b)) return 0;
+    if (!free_begin(work)) return 0;
+    while (steps<TILE_COUNT/2 && free_pair(work,&a,&b)) {
+        free_remove(work,a); free_remove(work,b);
         steps++;
     }
     return MahjongRemaining(work)==0;
@@ -210,12 +270,13 @@ int MahjongShuffle(Tile tiles[TILE_COUNT], unsigned long seed)
     for(i=0;i<TILE_COUNT/2;i++){if(counts[i]%2)return 0; for(j=0;j<counts[i]/2;j++)faces[n++]=i;}
     for(attempt=0;attempt<128;attempt++){
         for(i=0;i<TILE_COUNT;i++)work[i]=tiles[i];
+        if(!free_begin(work))return 0;
         for(k=0;k<remaining;k+=2){
-            c=0; for(i=0;i<TILE_COUNT;i++)if(MahjongIsFree(work,i))free_list[c++]=i;
+            c=0; for(i=0;i<TILE_COUNT;i++)if(is_free[i])free_list[c++]=i;
             if(c<2)break;
             a=next_random(&seed)%c; b=next_random(&seed)%(c-1); if(b>=a)b++;
             order[k]=free_list[a]; order[k+1]=free_list[b];
-            work[order[k]].removed=work[order[k+1]].removed=1;
+            free_remove(work,order[k]); free_remove(work,order[k+1]);
         }
         if(k!=remaining)continue;
         for(i=n-1;i>0;i--){j=next_random(&seed)%(i+1);tmp=faces[i];faces[i]=faces[j];faces[j]=tmp;}
