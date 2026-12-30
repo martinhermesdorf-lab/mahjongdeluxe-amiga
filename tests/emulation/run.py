@@ -227,6 +227,20 @@ vamos_libs['asl.library']=Asl
 class Exec(ExecLibrary):
     def setup_lib(self,ctx,b):
         super().setup_lib(ctx,b); self.exec_lib.attn_flags.val=7
+    # GUARD=1: 64 bytes behind every block show whether the game writes beyond its end
+    def AllocMem(self,ctx):
+        size=ctx.cpu.r_reg(0)
+        if 'GUARD' not in os.environ or not size: return super().AllocMem(ctx)
+        ctx.cpu.w_reg(0,size+64); a=super().AllocMem(ctx)
+        if a: ctx.mem.w_block(a+size,b'\xa5'*64); st.guard=getattr(st,'guard',{}); st.guard[a]=size
+        return a
+    def FreeMem(self,ctx):
+        size,addr=ctx.cpu.r_reg(0),ctx.cpu.r_reg(9)
+        if addr in getattr(st,'guard',{}):
+            n=st.guard.pop(addr); st.checked=getattr(st,'checked',0)+1
+            if n!=size: warn('FreeMem %d of block with %d'%(size,n))
+            if bytes(ctx.mem.r_block(addr+n,64))!=b'\xa5'*64: warn('written beyond the end of a block of %d bytes'%n)
+        return super().FreeMem(ctx)
     def Wait(self,ctx,s):
         return s if st.wins else super().Wait(ctx,s)
     def GetMsg(self,ctx,port):
@@ -265,6 +279,7 @@ def play(tag,maxpairs=200):
         yield None
         r=list(dict.fromkeys(st.rects))
         r=[q for q in r if q[1][0]-q[0][0]<60 or not cur().pal]   # tiles, not menu frames
+        r=[q for q in r if not any(p[0][0]<q[0][0] and p[1][0]>q[1][0] and p[0][1]<q[0][1] and p[1][1]>q[1][1] for p in r)]   # the outermost line of each frame
         if len(r)<2: print(tag,'no hint after',n,'pairs'); break
         for (a,b),(c,d) in r[-2:]: yield('click',(a+c)//2,(b+d)//2)
         n+=1
@@ -300,7 +315,7 @@ def sc_restart():
 def sc_nomode():
     st.avail-={0x50011000,0x50021000}; yield('key',' '); yield None; shot('n1'); yield('close',)
 sc_hd0=sc_p0=None
-script={'full':sc_full,'mode':sc_mode,'restart':sc_restart,'nomode':sc_nomode,'hd':sc_hd0,'p96':sc_p0,'prev':sc_p0,'snd':sc_p0,'menu':sc_p0,'mkey':sc_p0,'bg':sc_p0,'bg2':sc_p0,'bgmiss':sc_p0,'bgall':sc_p0,'new':sc_p0,'resume':sc_p0,'aga':sc_p0,'speed':sc_p0}[sys.argv[2]]
+script={'full':sc_full,'mode':sc_mode,'restart':sc_restart,'nomode':sc_nomode,'hd':sc_hd0,'p96':sc_p0,'prev':sc_p0,'snd':sc_p0,'menu':sc_p0,'mkey':sc_p0,'bg':sc_p0,'bg2':sc_p0,'bgmiss':sc_p0,'bgall':sc_p0,'new':sc_p0,'resume':sc_p0,'aga':sc_p0,'speed':sc_p0,'levels':sc_p0}[sys.argv[2]]
 if sys.argv[2]=='nomode': st.avail-={0x50011000,0x50021000}
 def sc_hd():
     yield('key',' '); yield None
@@ -390,7 +405,19 @@ def sc_speed():
     yield L(300,460); yield None; yield MN(1); yield None; shot('s5_levels'); yield L(500,420); yield None; shot('s6_levels2'); yield L(500,420); yield L(230,114); yield cell(0); yield None; shot('s7_board')
     yield from play('speed',3); yield None; shot('s8_moves'); yield('key','u'); yield None; yield('key','s'); yield None; shot('s9_shuffled'); yield('close',)
 if sys.argv[2]=='speed': script=sc_speed
+def sc_levels():
+    """whole levels from each group with undo, shuffle and background change; FIRST=cell of the first page"""
+    c=int(os.environ.get('FIRST','0'))
+    yield('key',' '); yield None
+    for g in range(3):
+        yield MN(1); yield L(230+g*137,114); yield cell(c); yield None
+        yield from play('l%d_a'%g,9); yield('key','u'); yield('key','s'); yield('key','b'); yield('key','d'); yield('key','d'); yield None
+        yield from play('l%d_b'%g); yield None; shot('l%d_end'%g)
+        yield('key','\x1b')
+    yield('key','\x1b'); yield('close',)
+if sys.argv[2]=='levels': script=sc_levels
 st.script=script()
 t=time.time()
 rc=vm.main(cfg_files=[],args=sys.argv[3:])
+print('guarded blocks checked',getattr(st,'checked',0),'left',len(getattr(st,'guard',{})))
 print('exit code',rc,'pens still held',getattr(st,'open',0),'windows',len(st.wins),'screens',len(st.scrs),'publocks',getattr(st,'lock',0),'rtg writes',st.writes,'secs %.1f'%(time.time()-t))
