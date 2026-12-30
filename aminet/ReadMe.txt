@@ -25,7 +25,8 @@ Keys in the game
   H  hint                      F  full screen or window
   U  undo                      M  music on or off
   S  shuffle                   K  sound effects on or off
-  B  next background           Esc  back to the menu
+  B  next background           D  tile shadows on or off
+  Esc  back to the menu
 
 Keys in the menu
   J  music on or off           M  choose the screen mode

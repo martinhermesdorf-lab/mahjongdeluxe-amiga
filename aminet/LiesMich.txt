@@ -27,7 +27,8 @@ Tasten im Spiel
   H  Tipp                      F  Vollbild oder Fenster
   U  Zug zurücknehmen          M  Musik an oder aus
   S  Mischen                   K  Soundeffekte an oder aus
-  B  nächster Hintergrund      Esc  zurück zum Menü
+  B  nächster Hintergrund      D  Schatten der Steine an oder aus
+  Esc  zurück zum Menü
 
 Tasten im Menü
   J  Musik an oder aus         M  Bildschirmmodus wählen
