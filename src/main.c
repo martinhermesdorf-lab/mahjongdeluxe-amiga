@@ -81,13 +81,26 @@ static int rgbrows=0;
 static void FreeScaledRGB(void){if(rgbscaled){ULONG *g=(ULONG *)(rgbscaled+rgbsize);if(g[0]!=0x4d443914UL || g[1]!=0xabcdef01UL) Log("ERROR: scaled RGB guard damaged");FreeMem(rgbscaled,rgbsize+8);rgbscaled=NULL;}}
 static UBYTE *AllocScaledRGB(ULONG n){UBYTE *p=AllocMem(n+8,MEMF_FAST|MEMF_PUBLIC);if(!p)p=AllocMem(n+8,MEMF_PUBLIC);if(p){ULONG *g=(ULONG *)(p+n);g[0]=0x4d443914UL;g[1]=0xabcdef01UL;}return p;}
 static int tileset=0,rtg=0,maximized=0,restore_x,restore_y,restore_w,restore_h;
-static UBYTE *ReadAsset(const char *name,ULONG size){FILE *f=fopen(name,"rb");UBYTE *p;if(!f)return NULL;p=AllocMem(size,MEMF_PUBLIC);if(p&&fread(p,1,size,f)!=size){FreeMem(p,size);p=NULL;}fclose(f);return p;}
+/* Large files go straight from dos.library to their place in memory, not through the buffer of stdio. */
+static int ReadPart(const char *name,ULONG offset,UBYTE *p,ULONG size){
+ BPTR f=Open((STRPTR)name,MODE_OLDFILE); int ok;
+ if(!f)return 0;
+ ok=(!offset||Seek(f,offset,OFFSET_BEGINNING)>=0)&&Read(f,p,size)==(LONG)size;
+ Close(f);return ok;
+}
+static UBYTE *ReadAsset(const char *name,ULONG size){UBYTE *p=AllocMem(size,MEMF_PUBLIC);if(p&&!ReadPart(name,0,p,size)){FreeMem(p,size);p=NULL;}return p;}
 #define ATLAS_SIZE (34UL*48*60*4)
 #define TILESETS 5
 static const char *const tileset_name[TILESETS]={"CLASSIC BLUE","JADE CLASSIC","CLASSIC LILAC","LIGHT JADE","DARK JADE"};
 static UBYTE *atlases[TILESETS];
-static void LoadAtlases(void){int i;char name[80];for(i=0;i<TILESETS;i++){sprintf(name,"PROGDIR:assets/tileset%d.rgba",i+1);atlases[i]=ReadAsset(name,ATLAS_SIZE);Logf("Tile set %d: %s\n",i+1,atlases[i]?"OK":"unavailable");}if(!atlases[tileset]){for(i=0;i<TILESETS;i++)if(atlases[i]){tileset=i;break;}}atlas=atlases[tileset];}
-static void SwitchAtlas(void){int i,next;WaitBlit();for(i=1;i<=TILESETS;i++){next=(tileset+i)%TILESETS;if(!rtg||atlases[next]){tileset=next;atlas=atlases[next];break;}}Log("Tile set switch complete");}
+/* A tile set is read when it is first needed. */
+static UBYTE *Atlas(int i){
+ char name[80];
+ if(!atlases[i]){sprintf(name,"PROGDIR:assets/tileset%d.rgba",i+1);atlases[i]=ReadAsset(name,ATLAS_SIZE);Logf("Tile set %d: %s\n",i+1,atlases[i]?"OK":"unavailable");}
+ return atlases[i];
+}
+static void LoadAtlases(void){int i;for(i=0;i<TILESETS;i++)if(Atlas((tileset+i)%TILESETS)){tileset=(tileset+i)%TILESETS;break;}atlas=atlases[tileset];}
+static void SwitchAtlas(void){int i,next;WaitBlit();for(i=1;i<=TILESETS;i++){next=(tileset+i)%TILESETS;if(!rtg||Atlas(next)){tileset=next;atlas=atlases[next];break;}}Log("Tile set switch complete");}
 static void FreeAtlases(void){int i;WaitBlit();atlas=NULL;for(i=0;i<TILESETS;i++)if(atlases[i]){FreeMem(atlases[i],ATLAS_SIZE);atlases[i]=NULL;}}
 /* Selectable background pictures, 760 x 560 RGBA. Only the current one is kept in memory. */
 #define BACKGROUNDS 6
@@ -97,10 +110,10 @@ static const char *const background_name_de[BACKGROUNDS]={"KOI-TEICH","FLUSSTAL"
 static int background=0;
 static int shadows=1;                          /* tiles throw shadows, D switches */
 static int ReadBackground(int n){
- char name[40]; FILE *f; int ok=0;
+ char name[40]; int ok=0; BPTR f;
  if(n)sprintf(name,"PROGDIR:assets/background%d.rgba",n+1);else strcpy(name,"PROGDIR:assets/background.rgba");
- f=fopen(name,"rb");
- if(f){if(!fseek(f,0,SEEK_END)&&ftell(f)==(long)BACKGROUND_SIZE&&!fseek(f,0,SEEK_SET))ok=fread(rgb,1,BACKGROUND_SIZE,f)==BACKGROUND_SIZE;fclose(f);}
+ /* a file of another size is not one of ours */
+ if((f=Open((STRPTR)name,MODE_OLDFILE))){ok=Seek(f,0,OFFSET_END)>=0&&Seek(f,0,OFFSET_BEGINNING)==(LONG)BACKGROUND_SIZE&&Read(f,rgb,BACKGROUND_SIZE)==(LONG)BACKGROUND_SIZE;Close(f);}
  Logf("Background picture %d: %s\n",n+1,ok?"OK":"unavailable");
  return ok;
 }
@@ -113,41 +126,117 @@ static int LoadBackground(int n){int i;for(i=0;i<BACKGROUNDS;i++)if(ReadBackgrou
 #define AGA_H 512
 #define AGA_LUT 32768UL
 static int aga=0,aga_forced=0,aga_palette=-1;   /* aga_forced: chosen by the player */
+static int aga_direct=0;                       /* the screen has ordinary planes */
 static UBYTE *aga_lut=NULL;
-static UWORD *aga_quant=NULL;                  /* [channel][16 dither steps][256] parts of the 15 bit colour */
+static UWORD *aga_quant=NULL;                  /* [y&3][channel][256][x&3] parts of the 15 bit colour, dithered */
 static UBYTE aga_colour[768];
-#define AGA_QUANT (3UL*16*256*sizeof(UWORD))
-static void AgaFree(void){if(aga_lut)FreeMem(aga_lut,AGA_LUT);if(aga_quant)FreeMem(aga_quant,AGA_QUANT);aga_lut=NULL;aga_quant=NULL;aga_palette=-1;}
+#define AGA_QUANT (4UL*3*256*4*sizeof(UWORD))
+static void PackFree(void);
+static void AgaFree(void){if(aga_lut)FreeMem(aga_lut,AGA_LUT);if(aga_quant)FreeMem(aga_quant,AGA_QUANT);aga_lut=NULL;aga_quant=NULL;aga_palette=-1;PackFree();}
 static int AgaTables(void){
- int c,d,v,q;
+ static const UBYTE order[4][4]={{0,8,2,10},{12,4,14,6},{3,11,1,9},{15,7,13,5}};
+ int c,d,v,q,x,y; UWORD *t;
  if(!aga_lut)aga_lut=AllocMem(AGA_LUT,MEMF_PUBLIC);
  if(!aga_quant&&(aga_quant=AllocMem(AGA_QUANT,MEMF_PUBLIC)))
-  for(c=0;c<3;c++)for(d=0;d<16;d++)for(v=0;v<256;v++){q=v+4+((2*d-15)*3)/8;if(q<0)q=0;if(q>255)q=255;aga_quant[(c*16+d)*256+v]=(q>>3)<<(10-5*c);}
+  for(t=aga_quant,y=0;y<4;y++)for(c=0;c<3;c++)for(v=0;v<256;v++)for(x=0;x<4;x++){d=order[y][x];q=v+4+((2*d-15)*3)/8;if(q<0)q=0;if(q>255)q=255;*t++=(q>>3)<<(10-5*c);}
  return aga_lut&&aga_quant;
 }
 static int AgaRead(int n){
- char name[40]; FILE *f; int ok;
+ char name[40];
  sprintf(name,"PROGDIR:assets/aga%d.pal",n);
- if(!(f=fopen(name,"rb")))return 0;
- ok=fread(aga_colour,1,768,f)==768&&fread(aga_lut,1,AGA_LUT,f)==AGA_LUT;fclose(f);
- return ok;
+ return ReadPart(name,0,aga_colour,768)&&ReadPart(name,768,aga_lut,AGA_LUT);
+}
+/* assets/aga.pack (tools/aga_pack.py): the title screen as pens and the pictures of the menu, all
+ * in exactly the size the AGA screen needs. What is missing there is scaled as on other screens. */
+struct PackEntry { char name[16]; UWORD w,h; ULONG offset; };
+#define PACK_FILE "PROGDIR:assets/aga.pack"
+#define PACK_MAX 1000
+static struct PackEntry *pack=NULL;
+static ULONG pack_count=0;
+static int pack_tried=0;
+static void PackFree(void){if(pack)FreeMem(pack,pack_count*sizeof *pack);pack=NULL;pack_tried=0;}
+static int PackRead(const char *name,int w,int h,int bpp,UBYTE *to){
+ ULONG head[2],i;
+ if(!pack_tried){
+  pack_tried=1;
+  if(ReadPart(PACK_FILE,0,(UBYTE *)head,8)&&head[0]==0x4d445031UL&&head[1]>0&&head[1]<=PACK_MAX){
+   pack_count=head[1];pack=(struct PackEntry *)AllocMem(pack_count*sizeof *pack,MEMF_PUBLIC);
+   if(pack&&!ReadPart(PACK_FILE,8,(UBYTE *)pack,pack_count*sizeof *pack)){FreeMem(pack,pack_count*sizeof *pack);pack=NULL;}
+  }
+  Logf("AGA pictures: %s\n",pack?"OK":"unavailable, scaling instead");
+ }
+ if(pack)for(i=0;i<pack_count;i++)if(pack[i].w==w&&pack[i].h==h&&!strncmp(pack[i].name,name,16))return ReadPart(PACK_FILE,pack[i].offset,to,(ULONG)w*h*bpp);
+ return 0;
 }
 static UBYTE AgaPen(int r,int g,int b){return aga_lut[(ULONG)(r>>3)<<10|(g>>3)<<5|b>>3];}
+extern void AgaMap3(const UBYTE *asm("a0"),UBYTE *asm("a1"),const UWORD *asm("a2"),const UBYTE *asm("a3"),LONG asm("d0"));
+extern void AgaMap4(const UBYTE *asm("a0"),UBYTE *asm("a1"),const UWORD *asm("a2"),const UBYTE *asm("a3"),LONG asm("d0"));
+/* One line of w pixels for column x of line y as pens. */
+static void AgaMapRow(const UBYTE *s,UBYTE *d,int x,int y,int w,int bpp){
+ const UWORD *t=aga_quant+(y&3)*(3*256*4),*q; int n;
+ for(;w>0&&(x&3);w--,x++,s+=bpp){q=t+(x&3);*d++=aga_lut[q[s[0]*4]|q[1024+s[1]*4]|q[2048+s[2]*4]];}
+ if((n=w>>2)>0){if(bpp==3)AgaMap3(s,d,t,aga_lut,n);else AgaMap4(s,d,t,aga_lut,n);s+=n*4*bpp;d+=n*4;}
+ for(w&=3,x=0;w>0;w--,x++,s+=bpp){q=t+x;*d++=aga_lut[q[s[0]*4]|q[1024+s[1]*4]|q[2048+s[2]*4]];}
+}
+/* The screen is the game's own and its window covers all of it: if its bitmap has ordinary
+ * planes, the pens are turned into planes here, 32 pixels at a time. WriteChunkyPixels of the
+ * original system takes several times as long. first and last tell which pixels of the outer
+ * longwords belong to the picture. */
+#define SWAPBITS(a,b,n,m) t=((b>>n)^a)&m;a^=t;b^=t<<n;
+static void AgaPlanes(const ULONG *s,PLANEPTR *plane,ULONG offset,int longs,ULONG first,ULONG last){
+ ULONG *p0=(ULONG *)(plane[0]+offset),*p1=(ULONG *)(plane[1]+offset),*p2=(ULONG *)(plane[2]+offset),*p3=(ULONG *)(plane[3]+offset),
+  *p4=(ULONG *)(plane[4]+offset),*p5=(ULONG *)(plane[5]+offset),*p6=(ULONG *)(plane[6]+offset),*p7=(ULONG *)(plane[7]+offset);
+ int i; ULONG a,b,c,d,e,f,g,h,t,m;
+ for(i=0;i<longs;i++,s+=8){
+  a=s[0];e=s[4];SWAPBITS(a,e,16,0xffffUL)
+  c=s[2];g=s[6];SWAPBITS(c,g,16,0xffffUL)
+  SWAPBITS(a,c,8,0xff00ffUL)SWAPBITS(e,g,8,0xff00ffUL)
+  b=s[1];f=s[5];SWAPBITS(b,f,16,0xffffUL)
+  d=s[3];h=s[7];SWAPBITS(d,h,16,0xffffUL)
+  SWAPBITS(b,d,8,0xff00ffUL)SWAPBITS(f,h,8,0xff00ffUL)
+  /* a..h hold the pixels 0 8 16 24, 4 12 .., 1 9 .. etc: name them by their first pixel */
+#define L0 a
+#define L1 c
+#define L2 e
+#define L3 g
+#define L4 b
+#define L5 d
+#define L6 f
+#define L7 h
+  SWAPBITS(L0,L4,4,0x0f0f0f0fUL)SWAPBITS(L1,L5,4,0x0f0f0f0fUL)SWAPBITS(L2,L6,4,0x0f0f0f0fUL)SWAPBITS(L3,L7,4,0x0f0f0f0fUL)
+  SWAPBITS(L0,L2,2,0x33333333UL)SWAPBITS(L1,L3,2,0x33333333UL)SWAPBITS(L4,L6,2,0x33333333UL)SWAPBITS(L5,L7,2,0x33333333UL)
+  SWAPBITS(L0,L1,1,0x55555555UL)SWAPBITS(L2,L3,1,0x55555555UL)SWAPBITS(L4,L5,1,0x55555555UL)SWAPBITS(L6,L7,1,0x55555555UL)
+  m=~0UL;if(!i)m=first;if(i==longs-1)m&=last;
+  if(m==~0UL){*p7++=L0;*p6++=L1;*p5++=L2;*p4++=L3;*p3++=L4;*p2++=L5;*p1++=L6;*p0++=L7;}
+  else{
+#define EDGE(p,v) *p=(*p&~m)|(v&m);p++;
+   EDGE(p7,L0)EDGE(p6,L1)EDGE(p5,L2)EDGE(p4,L3)EDGE(p3,L4)EDGE(p2,L5)EDGE(p1,L6)EDGE(p0,L7)
+  }
+ }
+}
+/* With bpp 1 the picture already consists of pens. */
 static void AgaWrite(struct RastPort *rp,const UBYTE *p,int stride,int x,int y,int w,int h,int bpp){
- static const UBYTE order[4][4]={{0,8,2,10},{12,4,14,6},{3,11,1,9},{15,7,13,5}};
- static ULONG block[AGA_W/4*16]; int i,k,row,rows; const UWORD *q[4]; const UBYTE *s,*lut=aga_lut; UBYTE *d;
+ static ULONG block[AGA_W/4*16]; struct BitMap *bm=rp->BitMap; int row,rows,left=x&31,longs; UBYTE *d;
+ if(x<0||y<0)return;
  if(x+w>AGA_W)w=AGA_W-x;if(y+h>AGA_H)h=AGA_H-y;
  if(w<=0||h<=0)return;
+ /* The CPU writes the planes. A RectFill before this may still be running: without the wait
+  * the blitter would overwrite the last plane and the colours would be wrong. */
+ WaitBlit();
+ if(aga_direct){
+  longs=(left+w+31)>>5;d=(UBYTE *)block+left;
+  for(;h>0;h--,y++,p+=stride){
+   if(bpp==1)CopyMem((APTR)p,d,w);else AgaMapRow(p,d,x,y,w,bpp);
+   AgaPlanes(block,bm->Planes,(ULONG)y*bm->BytesPerRow+((x>>5)<<2),longs,~0UL>>left,~0UL<<((32-((left+w)&31))&31));
+  }
+  return;
+ }
  for(;h>0;h-=rows,y+=rows){
   rows=h>16?16:h;
   for(row=0;row<rows;row++,p+=stride){
-   for(k=0;k<4;k++)q[k]=aga_quant+order[(y+row)&3][(x+k)&3]*256;
-   s=p;d=(UBYTE *)block+(ULONG)row*AGA_W;
-   for(i=0;i<w;i++,s+=bpp){const UWORD *t=q[i&3];*d++=lut[t[s[0]]|t[16*256+s[1]]|t[32*256+s[2]]];}
+   d=(UBYTE *)block+(ULONG)row*AGA_W;
+   if(bpp==1)CopyMem((APTR)p,d,w);else AgaMapRow(p,d,x,y+row,w,bpp);
   }
-  /* The CPU writes the planes. A RectFill before this may still be running: without the wait
-   * the blitter would overwrite the last plane and the colours would be wrong. */
-  WaitBlit();
   WriteChunkyPixels(rp,x,y,x+w-1,y+rows-1,(UBYTE *)block,AGA_W);
  }
 }
@@ -331,7 +420,7 @@ static void Pen(struct RastPort *rp,int n) { SetAPen(rp,pens[n]<0?0:pens[n]); }
 static void Background(struct Window *w,struct RastPort *rp) {
     SetAPen(rp,pens[48]); RectFill(rp,w->BorderLeft,w->BorderTop,w->Width-w->BorderRight-1,w->Height-w->BorderBottom-1);
     if(rtg&&rgbscaled&&rgbrows>0){
-        int base,y,x,rows;
+        int base,y,rows;
         for(base=0;base<sh;base+=rgbrows){
             rows=sh-base;if(rows>rgbrows)rows=rgbrows;
             if(rgbrows!=sh){for(y=0;y<rows;y++){UBYTE *src=rgb+4*((ULONG)((long)(base+y)*560/sh)*760);UBYTE *dst=rgbscaled+4*(ULONG)y*sw;ScaleRow(src,dst,sw,760,0,sw,4);}}
@@ -348,6 +437,15 @@ static void BackgroundAroundMenu(struct Window *w){
  RGBAWrite(rp,rgbscaled+4*(ULONG)t*sw,sw*4,ox,oy+t,l,b-t);
  RGBAWrite(rp,rgbscaled+4*((ULONG)t*sw+r),sw*4,ox+r,oy+t,sw-r,b-t);
  RGBAWrite(rp,rgbscaled+4*(ULONG)b*sw,sw*4,ox,oy+b,sw,sh-b);WaitBlit();
+}
+/* The parts of the window that the picture leaves free. */
+static void FillMargins(struct Window *w,struct RastPort *rp){
+ int l=w->BorderLeft,t=w->BorderTop,r=w->Width-w->BorderRight,b=w->Height-w->BorderBottom;
+ Pen(rp,48);
+ if(oy>t)RectFill(rp,l,t,r-1,oy-1);
+ if(oy+sh<b)RectFill(rp,l,oy+sh,r-1,b-1);
+ if(ox>l)RectFill(rp,l,oy,ox-1,oy+sh-1);
+ if(ox+sw<r)RectFill(rp,ox+sw,oy,r-1,oy+sh-1);
 }
 static void DrawTile(struct RastPort *rp,int idx,int highlight) {
     int x=tilex(idx);
@@ -381,11 +479,58 @@ static void Button(struct RastPort *rp,int x,int y,int w,int h,const char *label
  Pen(rp,active?52:49); Fill(rp,x,y,x+w-1,y+h-1); Pen(rp,51); M(rp,x,y+h-1);D(rp,x,y);D(rp,x+w-1,y); Pen(rp,50); Say(rp,x+8,y+h/2+4,label);
 }
 static int menu_page=0, splash=1;
+static int AgaPalette(struct Window *,int);
 static void GoldSay(struct RastPort *,int,int,const char *);
+/* One line of a smoothly enlarged or reduced RGB picture. col: place of the left pixel and
+ * weight of the right one (of 256) for each x; ay weight of the line below. */
+struct Column { UWORD off,ax; };
+static void SmoothColumns(struct Column *col,int aw,int pw){
+ int x,den=pw>1?pw-1:1; ULONG fx=0,step=(ULONG)(aw-1)*256/den,rem=(ULONG)(aw-1)*256%den,err=0;
+ for(x=0;x<pw;x++){col[x].off=(fx>>8)*3;col[x].ax=fx&255;fx+=step;err+=rem;if(err>=den){fx++;err-=den;}}
+}
+static void SmoothAcross(const UBYTE *src,UWORD *to,const struct Column *col,int pw){
+ for(;pw>0;pw--,col++,to+=3){
+  const UBYTE *s=src+col->off; WORD ax=col->ax;
+  if(!ax){to[0]=s[0]<<8;to[1]=s[1]<<8;to[2]=s[2]<<8;}
+  else{to[0]=(s[0]<<8)+(WORD)(s[3]-s[0])*ax;to[1]=(s[1]<<8)+(WORD)(s[4]-s[1])*ax;to[2]=(s[2]<<8)+(WORD)(s[5]-s[2])*ax;}
+ }
+}
+/* Lines y0 to y0+rows-1 of the picture art (aw x ah) at the size pw x ph. */
+static int SmoothScale(const UBYTE *art,int aw,int ah,UBYTE *to,int pw,int ph,int y0,int rows){
+ ULONG size=(ULONG)pw*(sizeof(struct Column)+12),fy,ay; UBYTE *mem=AllocMem(size,MEMF_PUBLIC); struct Column *col=(struct Column *)mem;
+ UWORD *a,*b,*t; int n,iy,ia=-1,ib=-1;
+ if(!mem)return 0;
+ a=(UWORD *)(col+pw);b=a+3*pw;SmoothColumns(col,aw,pw);
+ for(;rows>0;rows--,y0++){
+  fy=(ULONG)y0*(ah-1)*256/(ph>1?ph-1:1);iy=fy>>8;ay=fy&255;
+  if(ia!=iy){
+   if(ib==iy){t=a;a=b;b=t;ib=ia;ia=iy;}
+   else{SmoothAcross(art+(ULONG)iy*aw*3,a,col,pw);ia=iy;}
+  }
+  if(!ay)for(t=a,n=3*pw;n>0;n--)*to++=(*t+++128)>>8;
+  else{
+   UWORD *u=b;
+   if(ib!=iy+1){SmoothAcross(art+(ULONG)(iy+1)*aw*3,b,col,pw);ib=iy+1;}
+   for(t=a,n=3*pw;n>0;n--){LONG v=*t++;*to++=((ULONG)((v<<8)+((LONG)*u++-v)*(LONG)ay)+32768)>>16;}
+  }
+ }
+ FreeMem(mem,size);return 1;
+}
+/* Title on the AGA screen: ready made pens. At the start it is shown before anything else is read. */
+#define TITLE_W 628
+#define TITLE_H 471
+static int title_early=0;
+static int AgaTitle(struct Window *w){
+ UBYTE *p; int ok;
+ if(!(p=AllocMem((ULONG)TITLE_W*TITLE_H,MEMF_PUBLIC)))return 0;
+ if((ok=PackRead("title",TITLE_W,TITLE_H,1,p)&&AgaPalette(w,0)))AgaWrite(w->RPort,p,TITLE_W,(AGA_W-TITLE_W)/2,20,TITLE_W,TITLE_H,1);
+ FreeMem(p,(ULONG)TITLE_W*TITLE_H);return ok;
+}
 static void DrawSplash(struct Window *w){
- UBYTE *art=NULL,*buf=NULL,*p,*q,*row; int y,x,c,base,rows,n,tw=sw,th=sh,tx=ox,ty=oy; ULONG fx,fy,ix,iy,ax,ay,v0,v1,step,rem,err,den,bytes=0;
+ UBYTE *art=NULL,*buf=NULL; int base,rows,n,tw=sw,th=sh,tx=ox,ty=oy; ULONG bytes=0;
  ULONG s0,u0,s1,u1,s2,u2,load=0,scale=0,output=0; int native=0,ok=0;
  if((long)tw*768>(long)th*1024)tw=(long)th*1024/768;else th=(long)tw*768/1024;tx+=(sw-tw)/2;ty+=(sh-th)/2;
+ if(title_early||(aga&&AgaTitle(w))){title_early=0;Log("Splash: ready made");return;}
  CurrentTime(&s0,&u0);
  if(rtg&&tw>0&&th>0&&tw<=16000)art=ReadAsset("PROGDIR:assets/title.rgb",1024UL*768*3);
  CurrentTime(&s1,&u1);load=(s1-s0)*1000000UL+u1-u0;
@@ -395,11 +540,9 @@ static void DrawSplash(struct Window *w){
    rows=th; if((ULONG)tw*rows*3>2UL*1024*1024)rows=(2UL*1024*1024)/((ULONG)tw*3);
    while(rows>0){bytes=(ULONG)tw*rows*3;if(AvailMem(MEMF_FAST)>bytes+1024UL*1024)buf=AllocMem(bytes,MEMF_FAST|MEMF_PUBLIC);if(buf)break;rows/=2;}
    if(!buf){rows=1;bytes=(ULONG)tw*3;buf=AllocMem(bytes,MEMF_PUBLIC);}
-   if(buf){den=tw>1?tw-1:1;step=1023UL*256/den;rem=1023UL*256%den;
+   if(buf){
     for(base=0;base<th;base+=rows){n=th-base;if(n>rows)n=rows;CurrentTime(&s1,&u1);
-     for(y=0;y<n;y++){fy=(ULONG)(base+y)*767*256/(th>1?th-1:1);iy=fy>>8;ay=fy&255;row=buf+(ULONG)y*tw*3;fx=err=0;
-      for(x=0;x<tw;x++){ix=fx>>8;ax=fx&255;p=art+3*(iy*1024+ix);q=p+(iy<767?3072:0);for(c=0;c<3;c++){v0=p[c]*(256-ax)+p[c+(ix<1023?3:0)]*ax;v1=q[c]*(256-ax)+q[c+(ix<1023?3:0)]*ax;*row++=(v0*(256-ay)+v1*ay+32768)>>16;}fx+=step;err+=rem;if(err>=den){fx++;err-=den;}}
-     }
+     if(!SmoothScale(art,1024,768,buf,tw,th,base,n))memset(buf,0,(ULONG)tw*n*3);
      CurrentTime(&s2,&u2);scale+=(s2-s1)*1000000UL+u2-u1;RGBWrite(w->RPort,buf,tw*3,tx,ty+base,tw,n);WaitBlit();CurrentTime(&s1,&u1);output+=(s1-s2)*1000000UL+u1-u2;
     }ok=1;
    }
@@ -414,7 +557,8 @@ static void DrawSplash(struct Window *w){
 #define MENU_CACHE_LIMIT (2UL*1024*1024)
 #define MENU_RESERVE (1024UL*1024)
 struct MenuCacheEntry { char name[24]; int w,h; UBYTE *data; ULONG size,stamp; };
-static struct MenuCacheEntry menu_cache[22];
+#define MENU_ENTRIES 40
+static struct MenuCacheEntry menu_cache[MENU_ENTRIES];
 static ULONG menu_cache_bytes,menu_stamp;
 static UBYTE *menu_comp;
 static int mcx,mcy,mcw,mch,mcfailed;
@@ -432,27 +576,63 @@ static int PillInset(int row){
 }
 static void MenuWrite(struct RastPort *rp,UBYTE *p,int stride,int x,int y,int w,int h){int i,in;if(menu_comp){if(x<mcx||y<mcy||x+w>mcx+mcw||y+h>mcy+mch){mcfailed=1;return;}for(i=0;i<h;i++){in=pill_h?PillInset(y+i):0;if(2*in<w)memcpy(menu_comp+((ULONG)(y-mcy+i)*mcw+x+in-mcx)*3,p+(ULONG)i*stride+in*3,(w-2*in)*3);}}else{RGBWrite(rp,p,stride,x,y,w,h);WaitBlit();}}
 static void DropMenuEntry(int i){if(menu_cache[i].data){FreeMem(menu_cache[i].data,menu_cache[i].size);menu_cache_bytes-=menu_cache[i].size;menu_cache[i].data=NULL;}}
-static int MenuVictim(void){int i,v=-1;for(i=0;i<22;i++)if(menu_cache[i].data&&strcmp(menu_cache[i].name,"panel.rgb")&&(v<0||menu_cache[i].stamp<menu_cache[v].stamp))v=i;return v;}
+static int MenuVictim(void){int i,v=-1;for(i=0;i<MENU_ENTRIES;i++)if(menu_cache[i].data&&strcmp(menu_cache[i].name,"panel.rgb")&&(v<0||menu_cache[i].stamp<menu_cache[v].stamp))v=i;return v;}
 
 static UBYTE *menu_font=NULL,*menu_panel=NULL;
-static int menu_hits,menu_misses;
-static void FreeMenuCache(void){int i;WaitBlit();for(i=0;i<22;i++)if(menu_cache[i].data){FreeMem(menu_cache[i].data,menu_cache[i].size);menu_cache[i].data=NULL;}menu_cache_bytes=0;last_menu=-1;if(menu_font){FreeMem(menu_font,GOLD_SIZE);menu_font=NULL;}if(menu_panel){FreeMem(menu_panel,465UL*445*3);menu_panel=NULL;}}
+static int menu_hits,menu_misses,menu_scaled;
+static void FreeMenuCache(void){int i;WaitBlit();for(i=0;i<MENU_ENTRIES;i++)if(menu_cache[i].data){FreeMem(menu_cache[i].data,menu_cache[i].size);menu_cache[i].data=NULL;}menu_cache_bytes=0;last_menu=-1;if(menu_font){FreeMem(menu_font,GOLD_SIZE);menu_font=NULL;}if(menu_panel){FreeMem(menu_panel,465UL*445*3);menu_panel=NULL;}}
 static UBYTE *MenuSource(const char *name,ULONG size,UBYTE **slot){UBYTE *p;if(*slot)return *slot;p=ReadAsset(name,size);if(p&&AvailMem(MEMF_FAST)>MENU_RESERVE)*slot=p;return p;}
 static int MenuArt(struct RastPort *rp,const char *name,int aw,int ah,int x,int y,int w,int h){
- UBYTE *art,*buf,*row; int xx,yy,pw=sx(x+w)-sx(x),ph=sy(y+h)-sy(y),i,slot=-1,rows,base,keep=0; ULONG size,bytes,xstep,xrem,xden; char path[100];
+ UBYTE *art,*buf=NULL; int pw=sx(x+w)-sx(x),ph=sy(y+h)-sy(y),i,slot=-1,rows,base,ok=1; ULONG size,bytes; char path[100];
  if(!rtg||pw<=0||ph<=0||pw>16000)return 0;
- for(i=0;i<22;i++){if(!menu_cache[i].data){if(slot<0)slot=i;continue;}if(menu_cache[i].w==pw&&menu_cache[i].h==ph&&!strcmp(menu_cache[i].name,name)){menu_hits++;menu_cache[i].stamp=++menu_stamp;MenuWrite(rp,menu_cache[i].data,pw*3,sx(x),sy(y),pw,ph);return 1;}}
- menu_misses++;sprintf(path,"PROGDIR:assets/%s",name);art=ReadAsset(path,(ULONG)aw*ah*3);if(!art)return 0;
- size=(ULONG)pw*ph*3;rows=ph;buf=NULL;
+ for(i=0;i<MENU_ENTRIES;i++){if(!menu_cache[i].data){if(slot<0)slot=i;continue;}if(menu_cache[i].w==pw&&menu_cache[i].h==ph&&!strcmp(menu_cache[i].name,name)){menu_hits++;menu_cache[i].stamp=++menu_stamp;MenuWrite(rp,menu_cache[i].data,pw*3,sx(x),sy(y),pw,ph);return 1;}}
+ menu_misses++;size=(ULONG)pw*ph*3;
  while(size<=MENU_CACHE_LIMIT&&(slot<0||size>MENU_CACHE_LIMIT-menu_cache_bytes)){i=MenuVictim();if(i<0)break;DropMenuEntry(i);slot=i;}
- if(slot>=0&&size<=MENU_CACHE_LIMIT-menu_cache_bytes&&AvailMem(MEMF_FAST)>size+MENU_RESERVE){buf=AllocMem(size,MEMF_FAST|MEMF_PUBLIC);if(buf)keep=1;}
- if(!buf){if(rows>32)rows=32;while(rows>0){buf=AllocMem((ULONG)pw*rows*3,MEMF_PUBLIC);if(buf)break;rows/=2;}}
- if(!buf){FreeMem(art,(ULONG)aw*ah*3);return 0;}bytes=(ULONG)pw*rows*3;xden=pw>1?pw-1:1;xstep=(ULONG)(aw-1)*256/xden;xrem=(ULONG)(aw-1)*256%xden;
- for(base=0;base<ph;base+=rows){int count=ph-base;if(count>rows)count=rows;
- for(yy=base;yy<base+count;yy++){ULONG fy=(ULONG)yy*(ah-1)*256/(ph>1?ph-1:1),iy=fy>>8,ay=fy&255,fx=0,rem=0; UBYTE *src=art+iy*aw*3,*next=src+(iy<(ULONG)ah-1?aw*3:0);row=buf+(ULONG)(yy-base)*pw*3;for(xx=0;xx<pw;xx++){ULONG ix=fx>>8,ax=fx&255;int c,off=ix*3,dx=ix<(ULONG)aw-1?3:0;for(c=0;c<3;c++){ULONG a=src[off+c]*(256-ax)+src[off+dx+c]*ax,b=next[off+c]*(256-ax)+next[off+dx+c]*ax;row[3*xx+c]=(a*(256-ay)+b*ay+32768)>>16;}fx+=xstep;rem+=xrem;if(rem>=xden){rem-=xden;fx++;}}}
- MenuWrite(rp,buf,pw*3,sx(x),sy(y)+base,pw,count);}
- if(keep){strcpy(menu_cache[slot].name,name);menu_cache[slot].w=pw;menu_cache[slot].h=ph;menu_cache[slot].data=buf;menu_cache[slot].size=size;menu_cache[slot].stamp=++menu_stamp;menu_cache_bytes+=size;}else FreeMem(buf,bytes);
- FreeMem(art,(ULONG)aw*ah*3);return 1;
+ if(slot>=0&&size<=MENU_CACHE_LIMIT-menu_cache_bytes&&AvailMem(MEMF_FAST)>size+MENU_RESERVE)buf=AllocMem(size,MEMF_FAST|MEMF_PUBLIC);
+ if(!(buf&&aga&&PackRead(name,pw,ph,3,buf))){
+  menu_scaled++;sprintf(path,"PROGDIR:assets/%s",name);art=ReadAsset(path,(ULONG)aw*ah*3);
+  if(!art){if(buf)FreeMem(buf,size);return 0;}
+  if(buf)ok=SmoothScale(art,aw,ah,buf,pw,ph,0,ph);
+  else{                                         /* no memory to keep it: in strips */
+   for(rows=ph>32?32:ph;rows>0;rows/=2)if((buf=AllocMem((ULONG)pw*rows*3,MEMF_PUBLIC)))break;
+   if(!buf){FreeMem(art,(ULONG)aw*ah*3);return 0;}
+   bytes=(ULONG)pw*rows*3;
+   for(base=0;base<ph&&ok;base+=rows){int count=ph-base;if(count>rows)count=rows;if((ok=SmoothScale(art,aw,ah,buf,pw,ph,base,count)))MenuWrite(rp,buf,pw*3,sx(x),sy(y)+base,pw,count);}
+   FreeMem(buf,bytes);buf=NULL;
+  }
+  FreeMem(art,(ULONG)aw*ah*3);
+  if(!ok){if(buf)FreeMem(buf,size);return 0;}
+ }
+ if(buf){
+  MenuWrite(rp,buf,pw*3,sx(x),sy(y),pw,ph);
+  strcpy(menu_cache[slot].name,name);menu_cache[slot].w=pw;menu_cache[slot].h=ph;menu_cache[slot].data=buf;menu_cache[slot].size=size;menu_cache[slot].stamp=++menu_stamp;menu_cache_bytes+=size;
+ }
+ return 1;
+}
+/* v/255 for 0 <= v < 65535 */
+#define DIV255(v) (((v)+1+((v)>>8))>>8)
+struct GoldColumn { ULONG cell; UBYTE n,blank; };  /* place in the lettering, width of the source area */
+/* The text on the plain panel: strength is the mean of the lettering mask over the source area of
+ * one screen pixel, so that thin strokes survive. block holds the panel already. */
+static void GoldLetters(UBYTE *block,const UBYTE *font,const char *str,int n,int pw,int ph){
+ static struct GoldColumn col[1024]; const struct GoldColumn *q; const UBYTE *cell; UBYTE *row; int xx,yy,k,c,gx,m,x,y,gy,rows,sum,alpha,v,g1,g2;
+ for(xx=0;xx<pw;xx++){
+  k=xx*n*24/pw;c=Glyph(str[k/24]);gx=k%24;m=(xx+1)*n*24/pw-k;if(m<1)m=1;if(gx+m>24)m=24-gx;
+  col[xx].cell=(c/16*48)*384+(c%16)*24+gx;col[xx].n=m;col[xx].blank=!c;
+ }
+ for(yy=0;yy<ph;yy++){
+  gy=yy*48/ph;rows=(yy+1)*48/ph-gy;if(rows<1)rows=1;g1=235-gy;g2=140-gy;
+  for(xx=0,q=col,row=block+(ULONG)yy*pw*3;xx<pw;xx++,q++,row+=3){
+   if(q->blank)continue;
+   cell=font+(ULONG)gy*384+q->cell;m=q->n;sum=0;
+   for(y=rows;y>0;y--,cell+=384)for(x=0;x<m;x++)sum+=cell[x];
+   if(!sum||!(alpha=(UWORD)sum/(UWORD)(m*rows)))continue;
+   c=255-alpha;
+   v=(UWORD)row[0]*(UWORD)c+(UWORD)255*(UWORD)alpha+127;row[0]=DIV255(v);
+   v=(UWORD)row[1]*(UWORD)c+(UWORD)g1*(UWORD)alpha+127;row[1]=DIV255(v);
+   v=(UWORD)row[2]*(UWORD)c+(UWORD)g2*(UWORD)alpha+127;row[2]=DIV255(v);
+  }
+ }
 }
 /* Mean of the lettering mask over the source area of one screen pixel, so that thin strokes survive. */
 static int GoldAlpha(const UBYTE *cell,int x0,int x1,int y0,int y1){
@@ -465,15 +645,19 @@ static void GoldSay(struct RastPort *rp,int x,int y,const char *str){
  UBYTE *font,*row,*panel,*block,*scaledpanel=NULL; int pi,pstride=0; int n=strlen(str),w=n*10,h=20,pw,ph,xx,yy,c,gx,gy,k,alpha,px,py,ch,off; ULONG fx,fy,ax,ay,a,b; int gold[3];
  if(!n)return;if(w>420)w=420;if(x+w>600)x=600-w;if(x<155)x=155;
  pw=sx(x+w)-sx(x);ph=sy(y)-sy(y-h);if(!rtg||pw<=0||ph<=0)return;
- font=MenuSource("PROGDIR:assets/goldfont.mask",GOLD_SIZE,&menu_font);panel=MenuSource("PROGDIR:assets/panel.rgb",465UL*445*3,&menu_panel);block=AllocMem((ULONG)pw*ph*3,MEMF_PUBLIC);row=block?block:AllocMem((ULONG)pw*3,MEMF_PUBLIC);
- for(pi=0;pi<22;pi++)if(menu_cache[pi].data&&!strcmp(menu_cache[pi].name,"panel.rgb")&&menu_cache[pi].w==sx(613)-sx(148)&&menu_cache[pi].h==sy(503)-sy(58)){scaledpanel=menu_cache[pi].data;pstride=menu_cache[pi].w*3;break;}
- if(font&&panel&&row){for(yy=0;yy<ph;yy++){if(block)row=block+(ULONG)yy*pw*3;gy=yy*48/ph;gold[0]=255;gold[1]=235-gy;gold[2]=140-gy;for(xx=0;xx<pw;xx++){
+ font=MenuSource("PROGDIR:assets/goldfont.mask",GOLD_SIZE,&menu_font);block=AllocMem((ULONG)pw*ph*3,MEMF_PUBLIC);row=block?block:AllocMem((ULONG)pw*3,MEMF_PUBLIC);
+ for(pi=0;pi<MENU_ENTRIES;pi++)if(menu_cache[pi].data&&!strcmp(menu_cache[pi].name,"panel.rgb")&&menu_cache[pi].w==sx(613)-sx(148)&&menu_cache[pi].h==sy(503)-sy(58)){scaledpanel=menu_cache[pi].data;pstride=menu_cache[pi].w*3;break;}
+ panel=scaledpanel&&block&&pw<=1024?NULL:MenuSource("PROGDIR:assets/panel.rgb",465UL*445*3,&menu_panel);
+ if(font&&block&&scaledpanel&&pw<=1024){
+  for(yy=0;yy<ph;yy++)memcpy(block+(ULONG)yy*pw*3,scaledpanel+(ULONG)(sy(y-h)+yy-sy(58))*pstride+3*(sx(x)-sx(148)),pw*3);
+  GoldLetters(block,font,str,n,pw,ph);MenuWrite(rp,block,pw*3,sx(x),sy(y-h),pw,ph);
+ }else if(font&&panel&&row){for(yy=0;yy<ph;yy++){if(block)row=block+(ULONG)yy*pw*3;gy=yy*48/ph;gold[0]=255;gold[1]=235-gy;gold[2]=140-gy;for(xx=0;xx<pw;xx++){
  k=xx*n*24/pw;c=Glyph(str[k/24]);gx=k%24;alpha=GoldAlpha(font+(c/16*48)*384UL+(c%16)*24,gx,gx+(xx+1)*n*24/pw-k,gy,(yy+1)*48/ph);
  if(scaledpanel){UBYTE *bg=scaledpanel+(ULONG)(sy(y-h)+yy-sy(58))*pstride+3*(sx(x)+xx-sx(148));for(ch=0;ch<3;ch++)row[xx*3+ch]=(bg[ch]*(255-alpha)+gold[ch]*alpha+127)/255;continue;}
  fx=(ULONG)(sx(x)+xx-sx(148))*464*256/(sx(613)-sx(148)-1);fy=(ULONG)(sy(y-h)+yy-sy(58))*444*256/(sy(503)-sy(58)-1);px=fx>>8;py=fy>>8;ax=fx&255;ay=fy&255;if(px>463){px=463;ax=255;}if(py>443){py=443;ay=255;}off=(py*465+px)*3;
  for(ch=0;ch<3;ch++){a=panel[off+ch]*(256-ax)+panel[off+3+ch]*ax;b=panel[off+1395+ch]*(256-ax)+panel[off+1398+ch]*ax;row[xx*3+ch]=(((a*(256-ay)+b*ay+32768)>>16)*(255-alpha)+gold[ch]*alpha+127)/255;}}
  if(!block){MenuWrite(rp,row,pw*3,sx(x),sy(y-h)+yy,pw,1);}}if(block){MenuWrite(rp,block,pw*3,sx(x),sy(y-h),pw,ph);}}
- if(menu_comp&&(!font||!panel||!row))mcfailed=1;
+ if(menu_comp&&(!font||!row||(!panel&&!(scaledpanel&&block&&pw<=1024))))mcfailed=1;
  if(block)FreeMem(block,(ULONG)pw*ph*3);else if(row)FreeMem(row,(ULONG)pw*3);if(panel&&panel!=menu_panel)FreeMem(panel,465UL*445*3);if(font&&font!=menu_font)FreeMem(font,GOLD_SIZE);
 }
 /* Buttons are pictures: assets/mbN.rgb in English, assets/mdN.rgb in German (tools/menu_buttons.py). */
@@ -645,17 +829,17 @@ static void DrawTitleContent(struct Window *w,int full){
  if(menu_page==8)DrawChooser(rp);}
 }
 static void DrawTitleMode(struct Window *w,int full){
- ULONG sec0,us0,sec1,us1;char line[80];int composed=0,dirty=0;struct RastPort *rp=w->RPort;
- CurrentTime(&sec0,&us0);menu_hits=menu_misses=0;
+ ULONG sec0,us0,sec1,us1;int composed=0,dirty=0;struct RastPort *rp=w->RPort;
+ CurrentTime(&sec0,&us0);menu_hits=menu_misses=menu_scaled=0;
  if(!full&&!splash&&rtg&&last_menu==menu_page){
  if(menu_page==1){if(last_timed!=timed)GoldCenter(rp,300,ModeText());dirty=1;}
  else if(menu_page==2){if(last_set!=tileset){TileSetChoice(rp);dirty=1;}if(last_background!=background){BackgroundChoice(rp);dirty=1;}if(last_audio!=music_on*2+sound_on){AudioButtons(rp);dirty=1;}}}
  if(!dirty&&!splash&&rtg){mcx=sx(148);mcy=sy(58);mcw=sx(613)-mcx;mch=sy(503)-mcy;mcsize=(ULONG)mcw*mch*3;
  if(mcw>0&&mch>0&&mcsize<=2UL*1024*1024&&AvailMem(MEMF_FAST)>mcsize+MENU_RESERVE)menu_comp=AllocMem(mcsize,MEMF_FAST|MEMF_PUBLIC);
- if(menu_comp){UBYTE *p;mcfailed=0;DrawTitleContent(w,full);p=menu_comp;menu_comp=NULL;if(!mcfailed){if(last_menu<0){Background(w,rp);Pen(rp,53);Fill(rp,145,55,615,505);}RGBWrite(rp,p,mcw*3,mcx,mcy,mcw,mch);WaitBlit();composed=1;}FreeMem(p,mcsize);}}
+ if(menu_comp){UBYTE *p;mcfailed=0;DrawTitleContent(w,full);p=menu_comp;menu_comp=NULL;if(!mcfailed){if(last_menu<0){if(rgbscaled&&rgbrows==sh){FillMargins(w,rp);BackgroundAroundMenu(w);}else Background(w,rp);Pen(rp,53);Fill(rp,145,55,615,505);}RGBWrite(rp,p,mcw*3,mcx,mcy,mcw,mch);WaitBlit();composed=1;}FreeMem(p,mcsize);}}
  if(!dirty&&!composed)DrawTitleContent(w,full);
  last_menu=(composed||dirty)?menu_page:-1;last_timed=timed;last_set=tileset;last_background=background;last_audio=music_on*2+sound_on;
- CurrentTime(&sec1,&us1);Logf("Menu page %d: hits %d misses %d cache %lu bytes, composed %d dirty %d, elapsed %lu us\n",menu_page,menu_hits,menu_misses,menu_cache_bytes,composed,dirty,(sec1-sec0)*1000000UL+us1-us0);
+ CurrentTime(&sec1,&us1);Logf("Menu page %d: hits %d misses %d scaled %d cache %lu bytes, composed %d dirty %d, elapsed %lu us\n",menu_page,menu_hits,menu_misses,menu_scaled,menu_cache_bytes,composed,dirty,(sec1-sec0)*1000000UL+us1-us0);
 }
 static void DrawTitle(struct Window *w){DrawTitleMode(w,1);}
 static int MenuHit(int x,int y){
@@ -678,25 +862,59 @@ static int MenuHit(int x,int y){
 #include "gameplay_ui.h"
 static UBYTE *hud_buf;
 static int hud_w,hud_h;
-static void HudPixel(int x,int y,int r,int g,int b){UBYTE *p;if(x<0||y<0||x>=hud_w||y>=hud_h)return;p=hud_buf+3*((ULONG)y*hud_w+x);p[0]=r;p[1]=g;p[2]=b;}
-static void HudBox(int x,int y,int w,int h,int button){int i,j,k;for(j=0;j<h;j++)for(i=0;i<w;i++){UBYTE *p=(UBYTE *)hud_marble+3*(((y+j)&127)*128+((x+i)&127));k=i==0||j==0||i==w-1||j==h-1?1:i==1||j==1?2:0;if(k==1)HudPixel(x+i,y+j,151,111,53);else if(k==2)HudPixel(x+i,y+j,239,204,127);else HudPixel(x+i,y+j,p[0]+(button?24:0),p[1]+(button?15:0),p[2]+(button?28:0));}}
-static void HudText(int x,int y,const char *s,int step){int i,j,c,a,k;UBYTE *p;while(*s&&x+step<=hud_w){c=Glyph(*s++);for(j=0;j<17;j++)for(i=0;i<step;i++){if(x+i<0||y+j<0||y+j>=hud_h)continue;a=hud_font[c*170+j*10+i*10/step];if(!a)continue;p=hud_buf+3*((ULONG)(y+j)*hud_w+x+i);for(k=0;k<3;k++)p[k]=(p[k]*(255-a)+(k==0?255:k==1?225-j:155-j)*a+127)/255;}x+=step;}}
+/* Marble (raised and brighter for a button) with a gold frame, light at the top and on the left. */
+static void HudBox(int x,int y,int w,int h,int button){
+ static const UBYTE raise[3]={24,15,28}; int i,j,k,n; UBYTE *p,*row; const UBYTE *m;
+ for(j=0;j<h;j++){
+  row=p=hud_buf+3*((ULONG)(y+j)*hud_w+x);
+  if(j==0||j==h-1)for(i=0;i<w;i++){*p++=151;*p++=111;*p++=53;}
+  else if(j==1)for(i=0;i<w;i++){*p++=239;*p++=204;*p++=127;}
+  else for(i=0;i<w;i+=n,p+=3*n){
+   k=(x+i)&127;n=128-k;if(n>w-i)n=w-i;
+   m=(const UBYTE *)hud_marble+3*(((y+j)&127)*128+k);
+   if(button)for(k=0;k<3*n;k+=3){p[k]=m[k]+raise[0];p[k+1]=m[k+1]+raise[1];p[k+2]=m[k+2]+raise[2];}
+   else memcpy(p,m,3*n);
+  }
+  row[3]=239;row[4]=204;row[5]=127;if(j==0||j==h-1){row[3]=151;row[4]=111;row[5]=53;}
+  row[0]=151;row[1]=111;row[2]=53;row+=3*(w-1);row[0]=151;row[1]=111;row[2]=53;
+ }
+}
+static void HudText(int x,int y,const char *s,int step){
+ int i,j,a,v,top=y<0?-y:0,end=y+17>hud_h?hud_h-y:17; UBYTE *p; const UBYTE *g; UBYTE col[32];
+ if(step>32)step=32;
+ for(i=0;i<step;i++)col[i]=i*10/step;
+ for(;*s&&x+step<=hud_w;s++,x+=step){
+  if(x<0||*s==' ')continue;
+  g=(const UBYTE *)hud_font+Glyph(*s)*170+top*10;
+  for(j=top;j<end;j++,g+=10)for(i=0,p=hud_buf+3*((ULONG)(y+j)*hud_w+x);i<step;i++,p+=3){
+   if(!(a=g[col[i]]))continue;
+   v=p[0]*(255-a)+255*a+127;p[0]=DIV255(v);
+   v=p[1]*(255-a)+(225-j)*a+127;p[1]=DIV255(v);
+   v=p[2]*(255-a)+(155-j)*a+127;p[2]=DIV255(v);
+  }
+ }
+}
 static int HudBegin(int w,int h){hud_w=w;hud_h=h;hud_buf=AllocMem((ULONG)w*h*3,MEMF_FAST|MEMF_PUBLIC);if(!hud_buf)return 0;HudBox(0,0,w,h,0);return 1;}
 /* One line of the HUD at its size on screen. A column that is left out leaves its brighter
  * parts to its neighbour, so that the thin strokes of the letters survive; the same goes for
  * lines that are left out (merge). */
 static void HudRow(UBYTE *dst,const UBYTE *src,int pw,int merge){
- int i,k,acc=0; const UBYTE *next;
+ int i,n,acc=0,whole=hud_w/pw,part=hud_w%pw;
  for(i=0;i<pw;i++,dst+=3){
-  if(merge){for(k=0;k<3;k++)if(src[k]>dst[k])dst[k]=src[k];}
+  n=whole;acc+=part;if(acc>=pw){acc-=pw;n++;}
+  if(merge){if(src[0]>dst[0])dst[0]=src[0];if(src[1]>dst[1])dst[1]=src[1];if(src[2]>dst[2])dst[2]=src[2];}
   else{dst[0]=src[0];dst[1]=src[1];dst[2]=src[2];}
-  next=src;acc+=hud_w;while(acc>=pw){acc-=pw;next+=3;}
-  while((src+=3)<next)for(k=0;k<3;k++)if(src[k]>dst[k])dst[k]=src[k];
-  src=next;
+  for(;n>1;n--){src+=3;if(src[0]>dst[0])dst[0]=src[0];if(src[1]>dst[1])dst[1]=src[1];if(src[2]>dst[2])dst[2]=src[2];}
+  if(n)src+=3;
  }
 }
 static int HudEnd(struct RastPort *rp,int x,int y){int pw=sx(x+hud_w)-sx(x),ph=sy(y+hud_h)-sy(y),j,yy,end,last=-1;UBYTE *out,*dst,*src;ULONG size;if(pw<=0||ph<=0||pw>21845){FreeMem(hud_buf,(ULONG)hud_w*hud_h*3);return 0;}size=(ULONG)pw*ph*3;out=AllocMem(size,MEMF_FAST|MEMF_PUBLIC);if(!out){FreeMem(hud_buf,(ULONG)hud_w*hud_h*3);return 0;}for(j=0;j<ph;j++){yy=(long)j*hud_h/ph;src=hud_buf+(ULONG)yy*hud_w*3;dst=out+(ULONG)j*pw*3;if(yy==last){memcpy(dst,dst-pw*3,pw*3);continue;}last=yy;HudRow(dst,src,pw,0);end=(long)(j+1)*hud_h/ph;while(++yy<end)HudRow(dst,src+=hud_w*3,pw,1);}RGBWrite(rp,out,pw*3,sx(x),sy(y),pw,ph);WaitBlit();FreeMem(out,size);FreeMem(hud_buf,(ULONG)hud_w*hud_h*3);return 1;}
-static void HudLine(struct RastPort *rp,int y,const char *line){if(rtg&&HudBegin(744,39)){HudText(16,10,line,10);if(HudEnd(rp,8,y))return;}Pen(rp,48);Fill(rp,8,y,751,y+38);Pen(rp,50);Say(rp,24,y+24,line);}
+/* What the header, the line below it and the status line show now; the same text is not drawn
+ * again. DrawBoard, which draws over all of them, forgets it. */
+static char hud_shown[3][100];
+static int HudSame(int i,const char *line){if(!strcmp(hud_shown[i],line))return 1;strcpy(hud_shown[i],line);return 0;}
+static void HudForget(void){hud_shown[0][0]=hud_shown[1][0]=hud_shown[2][0]=0;}
+static void HudLine(struct RastPort *rp,int y,const char *line){if(HudSame(y==22?0:1,line))return;if(rtg&&HudBegin(744,39)){HudText(16,10,line,10);if(HudEnd(rp,8,y))return;}Pen(rp,48);Fill(rp,8,y,751,y+38);Pen(rp,50);Say(rp,24,y+24,line);}
 static void DrawHeader(struct RastPort *rp){char line[100];LevelInfo info;MahjongGetLevelInfo(current_level,&info);sprintf(line,T("LEVEL %03d     %s     PAIRS LEFT: %d","LEVEL %03d     %s     NOCH %d PAARE"),current_level,GroupName(info.difficulty),MahjongRemaining(tiles)/2);HudLine(rp,22,line);}
 static void DrawMode(struct RastPort *rp){char line[100];if(timed)sprintf(line,T("TIME: %lu:%02lu     SCORE: %lu     SHUFFLE: %d/5","ZEIT: %lu:%02lu     PUNKTE: %lu     MISCHEN: %d/5"),elapsed/60,elapsed%60,score,5-shuffles);else strcpy(line,T("RELAX MODE - NO TIME OR SCORE","ENTSPANNT - OHNE ZEIT UND PUNKTE"));HudLine(rp,61,line);}
 static void DrawClock(struct Window *w){DrawMode(w->RPort);}
@@ -713,7 +931,7 @@ static void DrawNoMoves(struct RastPort *rp){
  Pen(rp,48);Fill(rp,185,185,575,365);Pen(rp,53);Say(rp,335,220,head);
  if(locked){Say(rp,275,250,limit);Say(rp,255,280,keys);}else{Say(rp,250,250,none);Button(rp,230,285,300,45,mix,1);}
 }
-static void DrawStatusRP(struct RastPort *rp){int i;const char *labels[]={T("H HINT","H TIPP"),T("U UNDO","U ZURÜCK"),T("S SHUFFLE","S MISCHEN"),T("ESC MENU","ESC MENÜ")};if(rtg&&HudBegin(744,27)){HudText(8,5,status,8);for(i=0;i<4;i++){HudBox(390+i*87,2,85,23,1);HudText(390+i*87+(85-strlen(labels[i])*9)/2,5,labels[i],9);}if(HudEnd(rp,8,522)){DrawNoMoves(rp);return;}}Pen(rp,48);Fill(rp,8,522,751,548);Pen(rp,50);Say(rp,16,540,status);for(i=0;i<4;i++)Button(rp,398+i*87,524,85,23,labels[i],0);DrawNoMoves(rp);}
+static void DrawStatusRP(struct RastPort *rp){int i;const char *labels[]={T("H HINT","H TIPP"),T("U UNDO","U ZURÜCK"),T("S SHUFFLE","S MISCHEN"),T("ESC MENU","ESC MENÜ")};if(status[0]&&HudSame(2,status)){DrawNoMoves(rp);return;}if(rtg&&HudBegin(744,27)){HudText(8,5,status,8);for(i=0;i<4;i++){HudBox(390+i*87,2,85,23,1);HudText(390+i*87+(85-strlen(labels[i])*9)/2,5,labels[i],9);}if(HudEnd(rp,8,522)){DrawNoMoves(rp);return;}}Pen(rp,48);Fill(rp,8,522,751,548);Pen(rp,50);Say(rp,16,540,status);for(i=0;i<4;i++)Button(rp,398+i*87,524,85,23,labels[i],0);DrawNoMoves(rp);}
 static void DrawStatus(struct Window *w){DrawStatusRP(w->RPort);}
 static void HintOutline(struct RastPort *rp,int i){
  int x,y,a,b,c,d,k;
@@ -729,6 +947,7 @@ static void HintOutline(struct RastPort *rp,int i){
 }
 static int DirtyBoardRegion(struct Window *w,int oldsel,int olda,int oldb,int hit,int single);
 /* Compose the whole board off screen; with little contiguous memory in up to 32 horizontal bands. */
+static ULONG Since(ULONG sec,ULONG us){ULONG s,u;CurrentTime(&s,&u);return (s-sec)*1000000UL+u-us;}
 static int band_t,band_b;
 static int ComposeBoard(struct Window *w){
  int n,i;
@@ -743,11 +962,10 @@ static int ComposeBoard(struct Window *w){
 static void DrawBoard(struct Window *w)
 {
     struct RastPort *rp=frame?&frame_rp:w->RPort;
-    int i,z,rem=MahjongRemaining(tiles);
-    char line[100]; LevelInfo info;
-    MahjongGetLevelInfo(current_level,&info);
-    int composed;
-    composed=ComposeBoard(w); if(!composed) Background(w,rp); else { Pen(rp,48); if(oy>w->BorderTop)RectFill(rp,w->BorderLeft,w->BorderTop,w->Width-w->BorderRight-1,oy-1); if(oy+sh<w->Height-w->BorderBottom)RectFill(rp,w->BorderLeft,oy+sh,w->Width-w->BorderRight-1,w->Height-w->BorderBottom-1); if(ox>w->BorderLeft)RectFill(rp,w->BorderLeft,oy,ox-1,oy+sh-1); if(ox+sw<w->Width-w->BorderRight)RectFill(rp,ox+sw,oy,w->Width-w->BorderRight-1,oy+sh-1); } DrawHeader(rp); DrawMode(rp);
+    int i,z;
+    int composed; ULONG s0,u0;
+    CurrentTime(&s0,&u0);HudForget();
+    composed=ComposeBoard(w); if(!composed) Background(w,rp); else FillMargins(w,rp); DrawHeader(rp); DrawMode(rp);
     if(!composed)for(z=0;z<32;z++) for(i=0;i<TILE_COUNT;i++) if(!tiles[i].removed && tiles[i].layer==z) DrawTile(rp,i,i==selected);
     if(composed)HintOutline(rp,selected);
     HintOutline(rp,hint_a);HintOutline(rp,hint_b);
@@ -757,6 +975,7 @@ static void DrawBoard(struct Window *w)
         BltBitMapRastPort(frame,x,y,w->RPort,x,y,w->Width-x-w->BorderRight,w->Height-y-w->BorderBottom,0xc0);
         WaitBlit();
     }
+    Logf("Board: %lu us\n",Since(s0,u0));
 }
 /* Shadows of the tiles, light from the top left like the sides of the tiles. All shadows of a
  * layer are drawn before its tiles: they fall on the layers below and on the background, never
@@ -775,57 +994,124 @@ static void TileBox(int i,int *px,int *py,int *w,int *h){
  tx0=x;ty0=y;tile_transform=1;*px=sx(x)-ox;*py=sy(y)-oy;*w=sx(x+34)-ox-*px;*h=sy(y+38)-oy-*py;tile_transform=0;
 }
 static void ShadowTable(void){int s,v;if(!shadow_dark[0][255])for(s=0;s<=SHADOW_STEPS;s++)for(v=0;v<256;v++)shadow_dark[s][v]=v*(256-s*10)/256;}
+/* For every line of the tile pictures the columns that all motifs of the current set cover:
+ * from, to (exclusive). There the tile hides its own shadow, and no pixel needs a test. */
+static UBYTE solid[60][2];
+static void SolidPart(void){
+ static UBYTE *done=NULL; int f,y,a,b; UBYTE *p;
+ if(done==atlas)return;
+ done=atlas;
+ for(y=0;y<60;y++)for(solid[y][0]=0,solid[y][1]=48,f=0;f<34;f++){
+  p=atlas+((ULONG)f*60+y)*48*4+3;
+  for(a=24;a>0&&p[4*(a-1)]>=128;a--);
+  for(b=24;b<48&&p[4*b]>=128;b++);
+  if(a>solid[y][0])solid[y][0]=a;if(b<solid[y][1])solid[y][1]=b;
+ }
+ for(y=0;y<60;y++)if(solid[y][0]>=solid[y][1])solid[y][0]=solid[y][1]=24;
+}
+/* The same for every line of a tile that is w x h pixels big: first and end pixel. Rounding
+ * gives the tiles of a board up to four different sizes. */
+#define SOLID_H 1024
+struct SolidLines { int w,h; UBYTE *set; UWORD from[SOLID_H],to[SOLID_H]; };
+static const struct SolidLines *SolidFor(int w,int h){
+ static struct SolidLines cache[4]; static int next=0; struct SolidLines *c; int i;
+ for(i=0;i<4;i++)if(cache[i].w==w&&cache[i].h==h&&cache[i].set==atlas)return &cache[i];
+ c=&cache[next];next=(next+1)&3;c->w=w;c->h=h;c->set=atlas;
+ for(i=0;i<h&&i<SOLID_H;i++){const UBYTE *s=solid[i*60/h];c->from[i]=(s[0]*w+47)/48;c->to[i]=(s[1]*w+47)/48;} /* x*48/w>=c exactly from x=ceil(c*w/48) on */
+ return c;
+}
 /* Darken the region l,t,r,b of the picture in buf by the shadows of one layer. line has r-l bytes,
  * all 0. Each row collects the strongest shadow of every pixel in line, then darkens the picture. */
 static void LayerShadow(UBYTE *buf,int stride,int l,int t,int r,int b,int z,UBYTE *line){
- static struct {int x,y,w,h,next;} box[TILE_COUNT]; /* next: left end of the neighbour on the right */
+ static struct {int x,y,w,h,right,below;} box[TILE_COUNT]; /* right, below: neighbours that touch, or -1 */
  static struct {int from,to;} span[TILE_COUNT*2];
- static UBYTE left[512],right[512];           /* strength at the two edges, one tile is at most 735 wide */
+ static UBYTE left[SHADOW_STEPS+1][128],right[SHADOW_STEPS+1][512]; /* strength at the two edges times that of the line */
  static UBYTE id[TILE_COUNT];
- int i,k,n=0,x,y,e,f,spans,rl,rt,rr,rb; UBYTE *p,*q,*row; const UBYTE *dark;
- for(i=0;i<TILE_COUNT;i++)if(!tiles[i].removed&&tiles[i].layer==z){TileBox(i,&box[n].x,&box[n].y,&box[n].w,&box[n].h);id[n++]=i;}
+ static const struct SolidLines *solids[TILE_COUNT];
+ static UBYTE near[TILE_COUNT];               /* boxes whose shadow reaches the region */
+ int i,j,k,n=0,count=0,x,y,e,f,spans,rl,rt,rr,rb; UBYTE *p,*q,*row; const UBYTE *dark,*s;
+ for(i=0;i<TILE_COUNT;i++)if(!tiles[i].removed&&tiles[i].layer==z){
+  TileBox(i,&box[n].x,&box[n].y,&box[n].w,&box[n].h);
+  if(box[n].w>1024||box[n].h>SOLID_H)return;
+  id[n++]=i;
+ }
  if(!n)return;
- for(i=0;i<n;i++){box[i].next=32767;for(k=0;k<n;k++)if(tiles[id[k]].y==tiles[id[i]].y&&tiles[id[k]].x==tiles[id[i]].x+2)box[i].next=box[k].x;}
  ShadowReach(box[0].w,box[0].h,&rl,&rt,&rr,&rb);
- if(rr>512)return;
- for(i=0;i<2*rl;i++)left[i]=ShadowEdge(2*rl-i,2*rl);
- for(i=0;i<rr;i++)right[i]=ShadowEdge(i+1,rr);
+ if(rr>512||2*rl>128)return;
+ for(i=0;i<n;i++){
+  if(box[i].x-rl>=r||box[i].x+box[i].w+rr<=l||box[i].y-rt>=b||box[i].y+box[i].h+rb<=t)continue;
+  near[count++]=i;box[i].right=box[i].below=-1;
+  for(k=0;k<n;k++){
+   if(tiles[id[k]].y==tiles[id[i]].y&&tiles[id[k]].x==tiles[id[i]].x+2)box[i].right=k;
+   if(tiles[id[k]].x==tiles[id[i]].x&&tiles[id[k]].y==tiles[id[i]].y+2)box[i].below=k;
+  }
+ }
+ if(!count)return;
+ for(i=0;i<n;i++)solids[i]=SolidFor(box[i].w,box[i].h);
+ for(f=0;f<=SHADOW_STEPS;f++){
+  for(i=0;i<2*rl;i++)left[f][i]=(ShadowEdge(2*rl-i,2*rl)*f)>>4;
+  for(i=0;i<rr;i++)right[f][i]=(ShadowEdge(i+1,rr)*f)>>4;
+ }
  y=ShadowTop();if(y<t)y=t;
  if(b>ShadowBottom())b=ShadowBottom();
  for(;y<b;y++){
   spans=0;
-  for(k=0;k<n;k++){
-   int bx=box[k].x,by=box[k].y,bw=box[k].w,bh=box[k].h,x0,x1,in0,in1;
+  for(j=0;j<count;j++){
+   k=near[j];
+   int bx=box[k].x,by=box[k].y,bw=box[k].w,bh=box[k].h,x0,x1,in0,in1,from,to;
    if(y<by-rt||y>=by+bh+rb)continue;
-   x0=bx-rl;x1=bx+bw+rr;in0=in1=x1;
-   /* Nothing to do where this tile or its neighbour will cover the shadow. */
-   if(y>=by+bh/8&&y<by+bh-bh/8){in0=bx+bw/8;in1=bx+bw-bw/8;if(x1>box[k].next+bw/8)x1=box[k].next+bw/8;}
-   if(x0<l)x0=l;if(x1>r)x1=r;
+   x0=bx-rl;x1=bx+bw+rr;if(x0>=r||x1<=l)continue;
    f=y<by+rt?ShadowEdge(by+rt-y,2*rt):ShadowEdge(y-(by+bh-1),rb);
+   if(!f)continue;
+   /* Nothing to do where this tile or a neighbour will cover the shadow. */
+   i=y<by+bh?k:box[k].below;in0=in1=x1;
+   if(i>=0&&y>=box[i].y&&y<box[i].y+box[i].h){from=solids[i]->from[y-box[i].y];to=solids[i]->to[y-box[i].y];if(from<to){in0=box[i].x+from;in1=box[i].x+to;if(in1>x1)in1=x1;}}
+   i=box[k].right;
+   if(i>=0&&y>=box[i].y&&y<box[i].y+box[i].h){from=box[i].x+solids[i]->from[y-box[i].y];to=box[i].x+solids[i]->to[y-box[i].y];if(from<x1&&x1<=to)x1=from;}
+   if(x0<l)x0=l;if(x1>r)x1=r;
    for(i=0;i<2;i++){
-    int from=i?in1:x0,to=i?x1:in0;
-    if(from<x0)from=x0;if(to>x1)to=x1;
-    if(from>=to)continue;
-    span[spans].from=from;span[spans++].to=to;
-    for(x=from,q=line+from-l;x<to;x++,q++){
-     e=x<bx+rl?left[x-bx+rl]:x<bx+bw?SHADOW_STEPS:right[x-bx-bw];
-     e=(e*f)>>4;if(e>*q)*q=e;
-    }
+    int a=i?in1:x0,c=i?x1:in0,m;
+    if(a<x0)a=x0;if(c>x1)c=x1;
+    if(a>=c)continue;
+    span[spans].from=a;span[spans++].to=c;
+    x=a;q=line+a-l;
+    m=bx+rl;if(m>c)m=c;for(s=left[f]+x-bx+rl;x<m;x++,q++){e=*s++;if(e>*q)*q=e;}
+    m=bx+bw;if(m>c)m=c;for(;x<m;x++,q++)if(f>*q)*q=f;
+    for(s=right[f]+x-bx-bw;x<c;x++,q++){e=*s++;if(e>*q)*q=e;}
    }
   }
   row=buf+(ULONG)(y-t)*stride;
   for(k=0;k<spans;k++){
    p=row+3*(span[k].from-l);q=line+span[k].from-l;
-   for(i=span[k].to-span[k].from;i>0;i--,p+=3,q++)if(*q){dark=shadow_dark[*q];*q=0;p[0]=dark[p[0]];p[1]=dark[p[1]];p[2]=dark[p[2]];}
+   for(i=span[k].to-span[k].from;i>0;i--,p+=3,q++)if((e=*q)){dark=shadow_dark[e];*q=0;p[0]=dark[p[0]];p[1]=dark[p[1]];p[2]=dark[p[2]];}
   }
+ }
+}
+/* Draw tile i into the picture of the region l,t,r,b. */
+static void ComposeTile(UBYTE *buf,int stride,int l,int t,int r,int b,int i){
+ static UWORD col[1024]; static int col_w=0;     /* offset of the source pixel for each x */
+ int px,py,ww,hh,x,y,x0,x1,y1,a,c; const UBYTE *face,*line; UBYTE *d; const UWORD *q; const struct SolidLines *so;
+ TileBox(i,&px,&py,&ww,&hh);
+ if(ww<=0||hh<=0||ww>1024||px>=r||py>=b||px+ww<=l||py+hh<=t)return;
+ if(ww!=col_w){for(x=0;x<ww;x++)col[x]=x*48/ww*4;col_w=ww;}
+ if(hh>SOLID_H)return;
+ so=SolidFor(ww,hh);face=atlas+(ULONG)(tiles[i].type%34)*48*60*4;
+ x0=px<l?l-px:0;x1=px+ww>r?r-px:ww;y=py<t?t-py:0;y1=py+hh>b?b-py:hh;
+ for(;y<y1;y++){
+  line=face+(ULONG)(y*60/hh)*48*4;d=buf+(ULONG)(py+y-t)*stride+3*(px+x0-l);
+  a=so->from[y];c=so->to[y];if(a<x0)a=x0;if(c>x1)c=x1;if(a>=c)a=c=x1;
+  for(x=x0,q=col+x0;x<a;x++,d+=3){const UBYTE *s=line+*q++;if(s[3]>=128){d[0]=s[0];d[1]=s[1];d[2]=s[2];}}
+  /* whole longwords: the next pixel covers the fourth byte */
+  for(x=c-a-1;x>0;x--,d+=3)*(ULONG *)d=*(const ULONG *)(line+*q++);
+  for(x=c>a?c-1:c;x<x1;x++,d+=3){const UBYTE *s=line+*q++;if(s[3]>=128){d[0]=s[0];d[1]=s[1];d[2]=s[2];}}
  }
 }
 /* Compose changed tile rectangle in Fast RAM, then publish in one RGB write.
  * No RTG bitmap allocation or per-scanline display updates on mouse clicks. */
 static ULONG fullscreen_scratch[256UL*256*3/4];
 static int DirtyBoardRegion(struct Window *w,int oldsel,int olda,int oldb,int hit,int single){
- int ids[7],i,z,x,y,l=sw,r=0,t=sh,b=0,px,py,ww,hh,xx,yy,a,c,d,e;
- int width,height,stride; ULONG bytes; UBYTE *buf,*src,*dst,*line_mask=NULL; char line[100]; LevelInfo info;
+ int ids[7],i,z,x,y,l=sw,r=0,t=sh,b=0,a,c,d,e;
+ int width,height,stride; ULONG bytes; UBYTE *buf,*src,*dst,*line_mask=NULL;
  if(!rtg||!rgb||!atlas||frame)return 0;
  ids[0]=oldsel;ids[1]=olda;ids[2]=oldb;ids[3]=hit;ids[4]=selected;ids[5]=hint_a;ids[6]=hint_b;
  for(i=0;i<7;i++){int j=ids[i];if(single>=0 && i!=single)continue;if(j<0||j>=TILE_COUNT)continue;
@@ -841,14 +1127,9 @@ static int DirtyBoardRegion(struct Window *w,int oldsel,int olda,int oldb,int hi
  if(maximized && bytes<=sizeof(fullscreen_scratch)){buf=(UBYTE *)fullscreen_scratch;}else{buf=AllocMem(bytes,MEMF_PUBLIC|MEMF_FAST);if(!buf)return 0;}
  for(y=t;y<b;y++){src=rgb+4*((ULONG)((long)y*560/sh)*760);dst=buf+(ULONG)(y-t)*stride;if(rgbscaled&&rgbrows==sh)ScaleRow(rgbscaled+4*(ULONG)y*sw,dst,sw,sw,l,width,3);else ScaleRow(src,dst,sw,760,l,width,3);}
  if(shadows&&(line_mask=AllocMem(width,MEMF_PUBLIC|MEMF_CLEAR)))ShadowTable(); /* without memory: no shadows */
- for(z=0;z<32;z++){if(line_mask)LayerShadow(buf,stride,l,t,r,b,z,line_mask);
- for(i=0;i<TILE_COUNT;i++)if(!tiles[i].removed&&tiles[i].layer==z){
- TileBox(i,&px,&py,&ww,&hh);
- if(ww<=0||hh<=0||px>=r||py>=b||px+ww<=l||py+hh<=t)continue;
- src=atlas+(ULONG)(tiles[i].type%34)*48*60*4;
- for(yy=py<t?t:py;yy<b&&yy<py+hh;yy++)for(xx=px<l?l:px;xx<r&&xx<px+ww;xx++){
- UBYTE *p=src+4*((long)(yy-py)*60/hh*48+(long)(xx-px)*48/ww);if(p[3]>=128)memcpy(buf+(ULONG)(yy-t)*stride+3*(xx-l),p,3);}
- }}
+ for(z=0,SolidPart();z<32;z++){if(line_mask)LayerShadow(buf,stride,l,t,r,b,z,line_mask);
+ for(i=0;i<TILE_COUNT;i++)if(!tiles[i].removed&&tiles[i].layer==z)ComposeTile(buf,stride,l,t,r,b,i);
+ }
  if(line_mask)FreeMem(line_mask,width);
  RGBWrite(w->RPort,buf,stride,ox+l,oy+t,width,height);WaitBlit();if(buf!=(UBYTE *)fullscreen_scratch)FreeMem(buf,bytes);
  if(single>=0||single==-2)return 1;
@@ -857,8 +1138,10 @@ static int DirtyBoardRegion(struct Window *w,int oldsel,int olda,int oldb,int hi
  if(timed)DrawClock(w);DrawStatus(w);return 1;
 }
 /* In fullscreen, avoid a large rectangle spanning distant matching tiles. */
+static ULONG click_count,click_us,click_max;     /* time from a click to the finished picture, for the log */
+static void LogClicks(void){if(click_count)Logf("Clicks on the board: %lu, on average %lu us, longest %lu us\n",click_count,click_us/click_count,click_max);click_count=click_us=click_max=0;}
 static int DirtyBoard(struct Window *w,int oldsel,int olda,int oldb,int hit){
- int ids[7],i,j; char line[100]; LevelInfo info;
+ int ids[7],i,j;
  if(!maximized)return DirtyBoardRegion(w,oldsel,olda,oldb,hit,-1);
  ids[0]=oldsel;ids[1]=olda;ids[2]=oldb;ids[3]=hit;ids[4]=selected;ids[5]=hint_a;ids[6]=hint_b;
  for(i=0;i<7;i++){
@@ -955,7 +1238,7 @@ static void AttachDisplay(struct Window *w){
  bgready=0;
  rtg=aga||RtgWindow(w); /* rtg: the pictures can be shown */
  if(rtg&&!rgb){rgb=AllocMem(BACKGROUND_SIZE,MEMF_PUBLIC);if(rgb&&!LoadBackground(background)){FreeMem(rgb,BACKGROUND_SIZE);rgb=NULL;}LoadAtlases();}
- if(aga){aga_palette=-1;AgaPalette(w,splash?0:background+1);}
+ if(aga){if(!title_early)aga_palette=-1;AgaPalette(w,splash?0:background+1);}
  Logf("Display: %d x %d depth %lu rtg %d aga %d\n",(int)w->WScreen->Width,(int)w->WScreen->Height,GetBitMapAttr(w->RPort->BitMap,BMA_DEPTH),rtg,aga);
 }
 static struct Window *FullWindow(struct Screen *s){
@@ -995,6 +1278,12 @@ static struct Window *OpenFull(struct Screen *desktop,struct Screen **scr){
  if(pub)UnlockPubScreen(NULL,pub);
  return w;
 }
+static void AgaDirect(struct BitMap *bm){
+ int i;
+ aga_direct=(GetBitMapAttr(bm,BMA_FLAGS)&BMF_STANDARD)&&bm->Depth==8&&bm->Rows>=AGA_H&&bm->BytesPerRow>=AGA_W/8;
+ for(i=0;i<8;i++)if(!bm->Planes[i]||bm->Planes[i]==(PLANEPTR)-1)aga_direct=0;
+ Logf("AGA output: %s\n",aga_direct?"direct":"WriteChunkyPixels");
+}
 /* PAL first; without PAL the default high resolution interlaced mode, which then scrolls. */
 static struct Window *OpenAga(struct Screen **scr){
  static const ULONG modes[]={PAL_MONITOR_ID|HIRESLACE_KEY,DEFAULT_MONITOR_ID|HIRESLACE_KEY};
@@ -1006,7 +1295,7 @@ static struct Window *OpenAga(struct Screen **scr){
   err=0;
   s=OpenScreenTags(NULL,SA_DisplayID,modes[i],SA_Width,AGA_W,SA_Height,AGA_H,SA_Depth,8,SA_Type,CUSTOMSCREEN,SA_Title,(ULONG)"Mahjong Deluxe",SA_ShowTitle,FALSE,SA_Quiet,TRUE,SA_AutoScroll,TRUE,SA_Pens,(ULONG)dri,SA_ErrorCode,(ULONG)&err,TAG_END);
   if(!s){Logf("AGA screen: mode 0x%08lx failed, code %lu\n",modes[i],err);continue;}
-  if(GetBitMapAttr(s->RastPort.BitMap,BMA_DEPTH)==8&&(w=FullWindow(s))){Logf("AGA screen: mode 0x%08lx, Chip RAM free %lu, largest %lu\n",modes[i],AvailMem(MEMF_CHIP),AvailMem(MEMF_CHIP|MEMF_LARGEST));*scr=s;return w;}
+  if(GetBitMapAttr(s->RastPort.BitMap,BMA_DEPTH)==8&&(w=FullWindow(s))){Logf("AGA screen: mode 0x%08lx, Chip RAM free %lu, largest %lu\n",modes[i],AvailMem(MEMF_CHIP),AvailMem(MEMF_CHIP|MEMF_LARGEST));AgaDirect(s->RastPort.BitMap);*scr=s;return w;}
   Log("AGA screen: not 256 colours or no window");CloseScreen(s);
  }
  AgaFree();return NULL;
@@ -1101,7 +1390,7 @@ int main(int argc,char **argv)
     struct Window *win;
     struct IntuiMessage *msg;
     BOOL running=TRUE;
-    LogOpen(); Log("1.1 beta GCC: main entered"); TestScale();
+    LogOpen(); Log("1.1 beta 5 GCC: main entered"); TestScale();
     Log("Opening intuition.library...");
     if(!(IntuitionBase=(struct IntuitionBase *)OpenLibrary("intuition.library",36))) { Log("ERROR intuition.library"); LogClose(); return 10; }
     Log("intuition OK; opening graphics.library...");
@@ -1131,6 +1420,7 @@ int main(int argc,char **argv)
     }
     if(aga)maximized=1;
     Logf("Window OK: %ld x %ld; screen %ld x %ld\n",(long)win->Width,(long)win->Height,(long)win->WScreen->Width,(long)win->WScreen->Height);
+    if(aga)title_early=AgaTitle(win);
     AttachDisplay(win);
     Log("Scaling background..."); Layout(win);
     if(scaled||rgbscaled) Log("Scaling OK"); else Log("WARNING: background allocation failed");
@@ -1219,7 +1509,7 @@ int main(int argc,char **argv)
                         SavePrefs(win);DrawTitle(win);break;
                     }
                 } else if(code=='q'||code=='Q'||code==27) {
-                    if(screen_mode) { SaveGame(); screen_mode=0; menu_page=0; DrawTitle(win); }
+                    if(screen_mode) { LogClicks(); SaveGame(); screen_mode=0; menu_page=0; DrawTitle(win); }
                     else { menu_page=menu_page==1?2:menu_page?0:6; DrawTitle(win); }
                 } else if(!screen_mode) {
                     if(code=='g'||code=='G'){SwitchAtlas();} else if(code=='a') timed=0; else if(code=='b') timed=1; else if(code=='t'||code=='T') timed=!timed;
@@ -1240,7 +1530,10 @@ int main(int argc,char **argv)
                     }
                 }
             } else if(cls==IDCMP_MOUSEBUTTONS && code==SELECTDOWN && screen_mode && !expired && !finished) {
-                int hit=HitTile(mx,my),oldsel=selected,olda=hint_a,oldb=hint_b;
+                ULONG click_s,click_u; int hit;
+                CurrentTime(&click_s,&click_u);
+                hit=HitTile(mx,my);
+                int oldsel=selected,olda=hint_a,oldb=hint_b;
                 if(no_moves){
                     if(!(timed&&shuffles>=5) && mx>=sx(230)&&mx<sx(530)&&my>=sy(285)&&my<sy(330))ShuffleBoard(win);
 
@@ -1255,18 +1548,19 @@ int main(int argc,char **argv)
                         if((hint_a>=0 && tiles[hint_a].removed) || (hint_b>=0 && tiles[hint_b].removed)) hint_a=hint_b=-1;
                         ua[undo_count]=selected; ub[undo_count++]=hit; selected=-1; if(timed) score+=100;
                         SoundPlay(MahjongRemaining(tiles)?SND_MATCH:SND_WIN);
-                        if(MahjongRemaining(tiles)==0) { finished=1; if(timed) {score+=elapsed; if(score>best[current_level-1])best[current_level-1]=score;} solved[current_level-1]=1; if(game_saved)DeleteGame(); SavePrefs(win); Logf("Level complete: %d score %lu\n",current_level,score); screen_mode=0;menu_page=7;last_menu=-1;DrawTitle(win);continue; }
+                        if(MahjongRemaining(tiles)==0) { finished=1; if(timed) {score+=elapsed; if(score>best[current_level-1])best[current_level-1]=score;} solved[current_level-1]=1; if(game_saved)DeleteGame(); SavePrefs(win); LogClicks(); Logf("Level complete: %d score %lu\n",current_level,score); screen_mode=0;menu_page=7;last_menu=-1;DrawTitle(win);continue; }
                         else {strcpy(status,T("Good match.","Gutes Paar."));CheckMoves();}
                     } else {
                         selected=hit;SoundPlay(SND_UNMATCH);
                         strcpy(status,T("Tiles do not match.","Die Steine passen nicht zusammen."));
                     }
                     if(no_moves || !DirtyBoard(win,oldsel,olda,oldb,hit))DrawBoard(win);
+                    {ULONG n=Since(click_s,click_u);click_count++;click_us+=n;if(n>click_max)click_max=n;}
                 }
             }
         }
     }
-    Log("Exit: save preferences"); if(screen_mode)SaveGame(); SavePrefs(win);
+    LogClicks(); Log("Exit: save preferences"); if(screen_mode)SaveGame(); SavePrefs(win);
     Log("Exit: stop sound"); SoundExit();
     WaitBlit();
     Log("Exit: release pens");

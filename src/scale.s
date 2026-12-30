@@ -23,25 +23,56 @@ _ScaleRow68k:
 	mulu.l d0,d6
 	sub.l d6,d1
 	lsl.l #2,d5
-1:
 	cmpi.l #4,d4
-	bne.s 2f
-	move.l (a0),(a1)+
-	bra.s 3f
+	bne.s 5f
+| 4 bytes per pixel
+	bra.s 2f
+1:
+	sub.l d0,d2
+	addq.l #4,a0
+	subq.l #1,d3
+	beq.s 9f
 2:
-	move.b (a0),(a1)+
-	move.b 1(a0),(a1)+
-	move.b 2(a0),(a1)+
-3:
+	move.l (a0),(a1)+
 	adda.l d5,a0
 	add.l d1,d2
 	cmp.l d0,d2
-	blo.s 4f
+	bhs.s 1b
+	subq.l #1,d3
+	bne.s 2b
+	bra.s 9f
+| 3 bytes per pixel. All but the last are written as longwords whose last byte the next one covers.
+5:
+	subq.l #1,d3
+	beq.s 8f
+	tst.l d1
+	bne.s 7f
+	cmpi.l #4,d5
+	bne.s 7f
+4:					| same size: only drop the fourth byte
+	move.l (a0)+,(a1)
+	addq.l #3,a1
+	subq.l #1,d3
+	bne.s 4b
+	bra.s 8f
+6:
 	sub.l d0,d2
 	addq.l #4,a0
-4:
 	subq.l #1,d3
-	bne.s 1b
+	beq.s 8f
+7:
+	move.l (a0),(a1)
+	adda.l d5,a0
+	addq.l #3,a1
+	add.l d1,d2
+	cmp.l d0,d2
+	bhs.s 6b
+	subq.l #1,d3
+	bne.s 7b
+8:
+	move.b (a0)+,(a1)+
+	move.b (a0)+,(a1)+
+	move.b (a0)+,(a1)+
 9:
 	movem.l (sp)+,d2-d7/a2
 	rts
@@ -71,3 +102,41 @@ _CgxIsCyberModeID:
 	jsr -54(a6)
 	move.l (sp)+,a6
 	rts
+
+| Dither and map true colour pixels to pens, see AgaWrite in main.c.
+| a0 pixels, a1 pens, a2 tables of this line (red; green at +2048, blue at +4096;
+| 4 words, one for each x&3, for every value), a3 pen for each 15 bit colour, d0 pixels/4.
+	.macro MAPPIXEL k,skip
+	move.b (a0)+,d1
+	move.w (\k,a2,d1.w*8),d2
+	move.b (a0)+,d1
+	or.w (\k,a4,d1.w*8),d2
+	move.b (a0)+,d1
+	or.w (\k,a5,d1.w*8),d2
+	.if \skip
+	addq.l #1,a0
+	.endif
+	move.b (a3,d2.w),(a1)+
+	.endm
+	.macro MAPROW name,skip
+	.even
+	.globl \name
+\name:
+	movem.l d2/a4-a5,-(sp)
+	lea 2048(a2),a4
+	lea 4096(a2),a5
+	moveq #0,d1
+	bra.s 2f
+1:
+	MAPPIXEL 0,\skip
+	MAPPIXEL 2,\skip
+	MAPPIXEL 4,\skip
+	MAPPIXEL 6,\skip
+2:
+	subq.l #1,d0
+	bpl.s 1b
+	movem.l (sp)+,d2/a4-a5
+	rts
+	.endm
+	MAPROW _AgaMap3,0
+	MAPROW _AgaMap4,1
