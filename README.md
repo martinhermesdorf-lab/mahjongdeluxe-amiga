@@ -3,14 +3,14 @@
 Native Mahjong Solitaire for classic Amiga computers.
 
 ## English
-**Download:** [MahjongDeluxe on Aminet](https://aminet.net/package/game/think/MahjongDeluxe)
+**Download:** [MahjongDeluxe on Aminet](https://aminet.net/package/game/think/MahjongDeluxe1.1)
 
 Current version: **V1.1 GCC** (30 December 2026). Target: AmigaOS 3.x, 68030, RTG/Picasso96 (or AGA as a fallback), 16 MB Fast RAM, 1 MB Chip RAM. C and 68k assembly, built with GCC only ([build instructions](docs/BUILD-GCC.md)). 201 newly generated layouts (71 easy, 70 medium, 60 hard), five tile sets, tile shadows, graphical menus, Relax and Timed modes, hints, undo, shuffle notification, level completion, persistent progress, resume of an unfinished game, level selection with previews, English and German texts, selectable fullscreen screen mode, tile set preview, six selectable backgrounds, music and sound effects. Tested on real Amigas: with PiStorm and with a 68030, 16 MB and AGA.
 
 Without a usable graphics card the game opens an AGA screen of 640 x 512 in 256 colours by itself. Ctrl+A switches between graphics card and AGA screen; the argument or tool type `AGA` forces the AGA screen. `tools/aga_palettes.py` computes its palettes, `tools/aga_pack.py` its ready made title and menu pictures; run both again after changing the pictures.
 
 ## Deutsch
-**Download:** [MahjongDeluxe im Aminet](https://aminet.net/package/game/think/MahjongDeluxe)
+**Download:** [MahjongDeluxe im Aminet](https://aminet.net/package/game/think/MahjongDeluxe1.1)
 
 Aktuelle Version: **V1.1 GCC** mit deutschen und englischen Menüs, Level-Auswahl mit Vorschau, Fortsetzen angefangener Spiele, fünf Steinsets, Schatten der Steine, sechs wählbaren Hintergründen, Musik und Soundeffekten. Ohne nutzbare Grafikkarte wechselt das Spiel von selbst auf einen AGA-Bildschirm mit 640 x 512 in 256 Farben; Strg+A schaltet von Hand um. Gebaut ausschließlich mit GCC. Auf echten Amigas getestet: mit PiStorm und mit 68030, 16 MB und AGA.
 
