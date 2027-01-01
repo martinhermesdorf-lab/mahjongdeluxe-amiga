@@ -1,4 +1,4 @@
-Mahjong Deluxe 1.2 beta
+Mahjong Deluxe 1.2
 ==================
 
 Requirements
