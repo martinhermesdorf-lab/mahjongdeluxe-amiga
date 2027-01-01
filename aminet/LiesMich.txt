@@ -1,4 +1,4 @@
-Mahjong Deluxe 1.1
+Mahjong Deluxe 1.2 beta
 ==================
 
 Voraussetzungen
@@ -42,8 +42,14 @@ Wenn etwas nicht klappt
   Stimmt das Bild auf der Grafikkarte nicht, wechselt Strg+A auf den
   AGA-Bildschirm. Ist gar nichts zu sehen, entferne im Icon des Programms die
   Klammern um das Merkmal (AGA) oder gib in einer Shell MahjongDeluxe AGA ein.
-  Ganz von vorn beginnst du, indem du MahjongDeluxe0921.save,
-  MahjongDeluxe0921.bak und MahjongDeluxe.game löschst.
+  Ganz von vorn beginnst du, indem du MahjongDeluxe12.save,
+  MahjongDeluxe12.bak und MahjongDeluxe.game löschst.
+
+Neu in 1.2
+  - 200 neue Level: geometrische Formen, Muster, Tiere, Gebäude und andere
+    Bilder. Nur Level 1, die Schildkröte, ist geblieben.
+  - Häkchen und Punkte beginnen deshalb neu. Die Einstellungen werden
+    übernommen, die Dateien der 1.1 (MahjongDeluxe0921.save) bleiben erhalten.
 
 Neu in 1.1
   - Die Steine werfen Schatten, so sind die Ebenen besser zu unterscheiden. Die

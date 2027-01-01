@@ -3,7 +3,7 @@
 #define MAHJONG_H
 
 #define TILE_COUNT 200
-#define LEVEL_COUNT 201
+#define LEVEL_COUNT 200
 #define LEVELS_PER_DIFFICULTY 70
 
 #define BOARD_W 16
@@ -19,7 +19,7 @@ typedef struct Tile {
 } Tile;
 
 typedef struct LevelInfo {
-    int number;       /* 1..201 */
+    int number;       /* 1..200 */
     int difficulty;   /* 0 easy, 1 medium, 2 hard */
     unsigned long seed;
 } LevelInfo;

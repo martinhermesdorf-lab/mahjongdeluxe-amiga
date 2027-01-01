@@ -29,7 +29,7 @@
 unsigned long __stack=131072;
 extern void __stkinit(void);
 void *__stkinit_ref=(void *)__stkinit;
-__attribute__((used)) static const char version_tag[]="$VER: MahjongDeluxe 1.1 (30.12.2026)";
+__attribute__((used)) static const char version_tag[]="$VER: MahjongDeluxe 1.2beta (1.1.2027)";
 #include <graphics/view.h>
 #include <graphics/gfxbase.h>
 #include <intuition/intuitionbase.h>
@@ -265,30 +265,37 @@ static int save_error=0,pref_full=0;
 /* Fullscreen mode chosen in the requester; INVALID_ID = use the desktop's screen. */
 static ULONG pref_mode=INVALID_ID,pref_mw=0,pref_mh=0,pref_md=0;
 static struct Screen *own_screen=NULL;
+/* 1.2 has other levels, so it keeps its progress in files of its own. Without them it takes the
+ * settings from the files of 1.1 (201 levels) and leaves those alone; of the progress only
+ * level 1, the turtle, is still the same. */
+#define SAVE_FILE "PROGDIR:MahjongDeluxe12.save"
+#define SAVE_BAK "PROGDIR:MahjongDeluxe12.bak"
+#define SAVE_TMP "PROGDIR:MahjongDeluxe12.tmp"
 static void LoadPrefs(void){
- FILE *f=fopen("PROGDIR:MahjongDeluxe0921.save","r"); int i,t,l,x,y,w,h,v; unsigned long b; char magic[16];
+ FILE *f=fopen(SAVE_FILE,"r"); int i,old=0,t,l,x,y,w,h,v; unsigned long b; char magic[16];
  unsigned char done[LEVEL_COUNT]; unsigned long scores[LEVEL_COUNT];
- if(!f)f=fopen("PROGDIR:MahjongDeluxe0921.bak","r");
+ if(!f)f=fopen(SAVE_BAK,"r");
+ if(!f){old=1;f=fopen("PROGDIR:MahjongDeluxe0921.save","r");if(!f)f=fopen("PROGDIR:MahjongDeluxe0921.bak","r");}
  if(!f)return;
- if(fscanf(f,"%15s%d%d%d%d%d%d",magic,&t,&l,&x,&y,&w,&h)!=7 || strcmp(magic,"MD0921") || t<0||t>1||l<1||l>LEVEL_COUNT||x<0||y<0||x>8192||y>8192||w<640||h<480||w>8192||h>8192){fclose(f);return;}
- for(i=0;i<LEVEL_COUNT;i++){if(fscanf(f,"%d%lu",&v,&b)!=2||v<0||v>1||b>1000000UL){fclose(f);return;}done[i]=v;scores[i]=b;}
+ if(fscanf(f,"%15s%d%d%d%d%d%d",magic,&t,&l,&x,&y,&w,&h)!=7 || strcmp(magic,old?"MD0921":"MD0120") || t<0||t>1||l<1||l>LEVEL_COUNT+old||x<0||y<0||x>8192||y>8192||w<640||h<480||w>8192||h>8192){fclose(f);return;}
+ for(i=0;i<LEVEL_COUNT+old;i++){if(fscanf(f,"%d%lu",&v,&b)!=2||v<0||v>1||b>1000000UL){fclose(f);return;}if(i<LEVEL_COUNT){done[i]=old&&i?0:v;scores[i]=old&&i?0:b;}}
  if(fscanf(f,"%d",&v)==1 && (v>=0 && v<TILESETS))tileset=v; if(fscanf(f,"%d",&v)==1&&(v==0||v==1))pref_full=v;
  {unsigned long m,mw,mh,md; if(fscanf(f,"%lu%lu%lu%lu",&m,&mw,&mh,&md)==4&&mw>=640&&mh>=480&&mw<=8192&&mh<=8192&&md>=15&&md<=32){pref_mode=m;pref_mw=mw;pref_mh=mh;pref_md=md;}}
  {char key[8];int m,s;fseek(f,0,SEEK_SET);while(fgets(key,sizeof key,f))if(!strncmp(key,"AUDIO ",6)){m=key[6];if(fscanf(f,"%d",&s)==1){music_on=m!='0';sound_on=s!=0;}}else if(!strncmp(key,"SCENE ",6)){if(key[6]>='0'&&key[6]<'0'+BACKGROUNDS)background=key[6]-'0';}else if(!strncmp(key,"LANG ",5))german=key[5]=='1';else if(!strncmp(key,"SHADE ",6))shadows=key[6]!='0';else if(!strncmp(key,"AGA ",4))aga_forced=key[4]=='1';}
- fclose(f); timed=t;current_level=l;pref_x=x;pref_y=y;pref_w=w;pref_h=h;memcpy(solved,done,sizeof solved);memcpy(best,scores,sizeof best);
+ fclose(f); timed=t;current_level=old?1:l;pref_x=x;pref_y=y;pref_w=w;pref_h=h;memcpy(solved,done,sizeof solved);memcpy(best,scores,sizeof best);
 }
 static void SavePrefs(struct Window *w){
  FILE *f; int i,ok=1; save_error=0;
- f=fopen("PROGDIR:MahjongDeluxe0921.tmp","w");if(!f){save_error=1;return;}
- if(fprintf(f,"MD0921 %d %d %d %d %d %d\n",timed,current_level,maximized?restore_x:w->LeftEdge,maximized?restore_y:w->TopEdge,maximized?restore_w:w->Width,maximized?restore_h:w->Height)<0)ok=0;
+ f=fopen(SAVE_TMP,"w");if(!f){save_error=1;return;}
+ if(fprintf(f,"MD0120 %d %d %d %d %d %d\n",timed,current_level,maximized?restore_x:w->LeftEdge,maximized?restore_y:w->TopEdge,maximized?restore_w:w->Width,maximized?restore_h:w->Height)<0)ok=0;
  for(i=0;i<LEVEL_COUNT;i++)if(fprintf(f,"%d %lu\n",(int)solved[i],best[i])<0)ok=0;
  if(fprintf(f,"%d\n%d\n",tileset,aga?pref_full:maximized)<0)ok=0; if(pref_mode!=INVALID_ID&&fprintf(f,"%lu %lu %lu %lu\n",pref_mode,pref_mw,pref_mh,pref_md)<0)ok=0; if(fprintf(f,"AUDIO %d %d\nSCENE %d\nLANG %d\nAGA %d\nSHADE %d\n",music_on,sound_on,background,german,aga_forced,shadows)<0)ok=0; if(fclose(f)!=0)ok=0;
- if(ok){remove("PROGDIR:MahjongDeluxe0921.bak");rename("PROGDIR:MahjongDeluxe0921.save","PROGDIR:MahjongDeluxe0921.bak");if(rename("PROGDIR:MahjongDeluxe0921.tmp","PROGDIR:MahjongDeluxe0921.save")!=0){rename("PROGDIR:MahjongDeluxe0921.bak","PROGDIR:MahjongDeluxe0921.save");ok=0;}}
+ if(ok){remove(SAVE_BAK);rename(SAVE_FILE,SAVE_BAK);if(rename(SAVE_TMP,SAVE_FILE)!=0){rename(SAVE_BAK,SAVE_FILE);ok=0;}}
  if(!ok){save_error=1;puts("WARNING: cannot save progress");}
 }
 /* First level and number of levels of a difficulty. */
-static const int group_first[3]={1,72,142},group_count[3]={71,70,60};
-static int Group(int level){return level<=71?0:level<=141?1:2;}
+static const int group_first[3]={1,71,141},group_count[3]={70,70,60};
+static int Group(int level){return level<=70?0:level<=140?1:2;}
 static ULONG TimeLimit(void){return 900-Group(current_level)*180;}
 /* One unfinished game in its own file, written when the player leaves the board. */
 #define GAME_FILE "PROGDIR:MahjongDeluxe.game"
@@ -304,7 +311,7 @@ static void SaveGame(void){
  if(!game_saved&&rem==board_count)return;     /* nothing played: keep an older saved game */
  if(!(f=fopen(GAME_TMP,"w"))){Log("WARNING: cannot save the game");return;}
  head[0]=current_level;head[1]=timed;head[2]=elapsed;head[3]=score;head[4]=shuffles;head[5]=shuffle_seed&0x7fffffffUL;head[6]=undo_count;head[7]=board_count;
- ok=fprintf(f,"MDGAME1\n")>0;
+ ok=fprintf(f,"MDGAME2\n")>0;
  for(i=0;i<8;i++){sum=GameSum(sum,head[i]);if(fprintf(f,"%ld\n",head[i])<0)ok=0;}
  for(i=0;i<undo_count;i++){sum=GameSum(GameSum(sum,ua[i]),ub[i]);if(fprintf(f,"%d %d\n",ua[i],ub[i])<0)ok=0;}
  for(i=0;i<board_count;i++){sum=GameSum(GameSum(sum,tiles[i].type),tiles[i].removed);if(fprintf(f,"%d %d\n",tiles[i].type,tiles[i].removed)<0)ok=0;}
@@ -320,7 +327,7 @@ static int LoadGame(int apply){
  FILE *f=fopen(GAME_FILE,"r"); char magic[12]; long head[8]; unsigned long sum=0,want; int i,n=0,ok; const unsigned char (*xyz)[3];
  resume_level=0;
  if(!f)return 0;
- ok=fscanf(f,"%11s",magic)==1&&!strcmp(magic,"MDGAME1");
+ ok=fscanf(f,"%11s",magic)==1&&!strcmp(magic,"MDGAME2");
  for(i=0;ok&&i<8;i++){ok=fscanf(f,"%ld",&head[i])==1;if(ok)sum=GameSum(sum,head[i]);}
  ok=ok&&head[0]>=1&&head[0]<=LEVEL_COUNT&&(head[1]==0||head[1]==1)&&head[2]>=0&&head[2]<=900-Group(head[0])*180&&head[3]>=0&&head[3]<=1000000&&head[4]>=0&&head[4]<=5&&head[7]==MahjongGeometry(head[0],&xyz)&&head[6]>=0&&head[6]*2<=head[7];
  for(i=0;ok&&i<head[6];i++){ok=fscanf(f,"%d%d",&la[i],&lb[i])==2&&la[i]>=0&&la[i]<head[7]&&lb[i]>=0&&lb[i]<head[7]&&la[i]!=lb[i];if(ok)sum=GameSum(GameSum(sum,la[i]),lb[i]);}
@@ -822,7 +829,7 @@ static void DrawTitleContent(struct Window *w,int full){
  }
  if(menu_page==5){
   GoldCenter(rp,130,T("CREDITS","MITWIRKENDE"));GoldCenter(rp,180,"MAHJONG DELUXE - AMIGA EDITION");GoldCenter(rp,220,"CODE: GPL-3.0-OR-LATER");
-  GoldCenter(rp,260,T("ORIGINAL ART: CC BY-SA 4.0","GRAFIK: CC BY-SA 4.0"));GoldCenter(rp,320,"VERSION 1.1");
+  GoldCenter(rp,260,T("ORIGINAL ART: CC BY-SA 4.0","GRAFIK: CC BY-SA 4.0"));GoldCenter(rp,320,"VERSION 1.2 BETA");
   GoldCenter(rp,380,T("SOUND PLAYER: PFPLAYER BY FOXMAN","SOUNDPLAYER: PFPLAYER VON FOXMAN"));
  }
  if(menu_page==6){GoldCenter(rp,160,T("QUIT MAHJONG DELUXE?","MAHJONG DELUXE BEENDEN?"));MenuButton(rp,230,230,300,45,"YES - EXIT");}
@@ -1313,7 +1320,7 @@ static struct Window *OpenNormal(int x,int y,int wd,int ht){
  if(ht>pub->Height)ht=pub->Height;
  if(x+wd>pub->Width)x=pub->Width-wd;
  if(y+ht>pub->Height)y=pub->Height-ht;
- w=OpenWindowTags(NULL,WA_PubScreen,(ULONG)pub,WA_Left,x,WA_Top,y,WA_Width,wd,WA_Height,ht,WA_Title,(ULONG)"Mahjong Deluxe 1.1 GCC",WA_SizeGadget,TRUE,WA_MinWidth,640,WA_MinHeight,480,WA_MaxWidth,0xffffUL,WA_MaxHeight,0xffffUL,WA_SizeBBottom,TRUE,WA_DragBar,TRUE,WA_DepthGadget,TRUE,WA_CloseGadget,TRUE,WA_Activate,TRUE,WA_SimpleRefresh,TRUE,WA_IDCMP,WIN_IDCMP,TAG_END);
+ w=OpenWindowTags(NULL,WA_PubScreen,(ULONG)pub,WA_Left,x,WA_Top,y,WA_Width,wd,WA_Height,ht,WA_Title,(ULONG)"Mahjong Deluxe 1.2 beta GCC",WA_SizeGadget,TRUE,WA_MinWidth,640,WA_MinHeight,480,WA_MaxWidth,0xffffUL,WA_MaxHeight,0xffffUL,WA_SizeBBottom,TRUE,WA_DragBar,TRUE,WA_DepthGadget,TRUE,WA_CloseGadget,TRUE,WA_Activate,TRUE,WA_SimpleRefresh,TRUE,WA_IDCMP,WIN_IDCMP,TAG_END);
  UnlockPubScreen(NULL,pub);
  return w;
 }
@@ -1390,7 +1397,7 @@ int main(int argc,char **argv)
     struct Window *win;
     struct IntuiMessage *msg;
     BOOL running=TRUE;
-    LogOpen(); Log("1.1 GCC: main entered"); TestScale();
+    LogOpen(); Log("1.2 beta GCC: main entered"); TestScale();
     Log("Opening intuition.library...");
     if(!(IntuitionBase=(struct IntuitionBase *)OpenLibrary("intuition.library",36))) { Log("ERROR intuition.library"); LogClose(); return 10; }
     Log("intuition OK; opening graphics.library...");
@@ -1403,12 +1410,12 @@ int main(int argc,char **argv)
     win=NULL;
     if(aga_forced&&(win=OpenAga(&own_screen))!=NULL)aga=1;
     if(!win) win=OpenWindowTags(NULL,WA_Left,pref_x,WA_Top,pref_y,WA_Width,pref_w,WA_Height,pref_h,
-        WA_Title,"Mahjong Deluxe 1.1 GCC",WA_SizeGadget,TRUE,WA_MinWidth,640,WA_MinHeight,480,WA_MaxWidth,0xffffUL,WA_MaxHeight,0xffffUL,WA_SizeBBottom,TRUE,WA_SimpleRefresh,TRUE,WA_DragBar,TRUE,
+        WA_Title,"Mahjong Deluxe 1.2 beta GCC",WA_SizeGadget,TRUE,WA_MinWidth,640,WA_MinHeight,480,WA_MaxWidth,0xffffUL,WA_MaxHeight,0xffffUL,WA_SizeBBottom,TRUE,WA_SimpleRefresh,TRUE,WA_DragBar,TRUE,
         WA_DepthGadget,TRUE,WA_CloseGadget,TRUE,WA_Activate,TRUE,
         WA_IDCMP,IDCMP_CLOSEWINDOW|IDCMP_MOUSEBUTTONS|IDCMP_VANILLAKEY|IDCMP_INTUITICKS|IDCMP_REFRESHWINDOW|IDCMP_NEWSIZE,TAG_END);
-    if(!win) win=OpenWindowTags(NULL,WA_Left,20,WA_Top,10,WA_Width,WIN_W,WA_Height,WIN_H,WA_Title,"Mahjong Deluxe 1.1 GCC",WA_SizeGadget,TRUE,WA_MinWidth,640,WA_MinHeight,480,WA_MaxWidth,0xffffUL,WA_MaxHeight,0xffffUL,WA_SizeBBottom,TRUE,WA_SimpleRefresh,TRUE,WA_DragBar,TRUE,WA_DepthGadget,TRUE,WA_CloseGadget,TRUE,WA_Activate,TRUE,WA_IDCMP,IDCMP_CLOSEWINDOW|IDCMP_MOUSEBUTTONS|IDCMP_VANILLAKEY|IDCMP_INTUITICKS|IDCMP_REFRESHWINDOW|IDCMP_NEWSIZE,TAG_END);
+    if(!win) win=OpenWindowTags(NULL,WA_Left,20,WA_Top,10,WA_Width,WIN_W,WA_Height,WIN_H,WA_Title,"Mahjong Deluxe 1.2 beta GCC",WA_SizeGadget,TRUE,WA_MinWidth,640,WA_MinHeight,480,WA_MaxWidth,0xffffUL,WA_MaxHeight,0xffffUL,WA_SizeBBottom,TRUE,WA_SimpleRefresh,TRUE,WA_DragBar,TRUE,WA_DepthGadget,TRUE,WA_CloseGadget,TRUE,WA_Activate,TRUE,WA_IDCMP,IDCMP_CLOSEWINDOW|IDCMP_MOUSEBUTTONS|IDCMP_VANILLAKEY|IDCMP_INTUITICKS|IDCMP_REFRESHWINDOW|IDCMP_NEWSIZE,TAG_END);
     if(!win) { Log("Resizable window failed; trying fixed window...");
-        win=OpenWindowTags(NULL,WA_Left,20,WA_Top,10,WA_Width,WIN_W,WA_Height,WIN_H,WA_Title,"Mahjong 1.1 GCC fallback",WA_SizeGadget,FALSE,WA_DragBar,TRUE,WA_DepthGadget,TRUE,WA_CloseGadget,TRUE,WA_Activate,TRUE,WA_IDCMP,IDCMP_CLOSEWINDOW|IDCMP_MOUSEBUTTONS|IDCMP_VANILLAKEY|IDCMP_INTUITICKS|IDCMP_REFRESHWINDOW,TAG_END); }
+        win=OpenWindowTags(NULL,WA_Left,20,WA_Top,10,WA_Width,WIN_W,WA_Height,WIN_H,WA_Title,"Mahjong 1.2 beta GCC fallback",WA_SizeGadget,FALSE,WA_DragBar,TRUE,WA_DepthGadget,TRUE,WA_CloseGadget,TRUE,WA_Activate,TRUE,WA_IDCMP,IDCMP_CLOSEWINDOW|IDCMP_MOUSEBUTTONS|IDCMP_VANILLAKEY|IDCMP_INTUITICKS|IDCMP_REFRESHWINDOW,TAG_END); }
     if(!win&&(win=OpenAga(&own_screen))!=NULL)aga=1;
     if(!win) { Log("ERROR both window attempts failed"); if(CyberGfxBase)CloseLibrary(CyberGfxBase); CloseLibrary((struct Library *)GfxBase); CloseLibrary((struct Library *)IntuitionBase); LogClose(); return 12; }
     if(pref_full&&!aga){struct Window *nw;struct Screen *scr;restore_x=win->LeftEdge;restore_y=win->TopEdge;restore_w=win->Width;restore_h=win->Height;

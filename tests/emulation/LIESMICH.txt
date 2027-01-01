@@ -5,6 +5,7 @@ t.sh                    Startet einen Testlauf: bash t.sh 0.9.23 full|mode|p96|h
 mont.py                 Setzt Screenshots zu einer Uebersicht zusammen
 PROF=1 (Umgebung)      Rechenzeit des 68030 je Ereignis; PROF=<Ausgabe von nm -n> auch je Funktion.
                         Szenario "speed": Titel, Menue, Levelstart, Zuege, Mischen. run.py braucht numpy.
+Szenario "pages": alle Seiten der Levelauswahl und einzelne Bretter.
 GUARD=1                 meldet Schreibzugriffe hinter dem Ende von Speicherbloecken; Szenario "levels"
                         spielt ganze Level (FIRST=Feld der ersten Seite).
 cybergraphics_lib.fd    gehoert nach amitools/data/fd/

@@ -1,4 +1,4 @@
-Mahjong Deluxe 1.1
+Mahjong Deluxe 1.2 beta
 ==================
 
 Requirements
@@ -39,8 +39,14 @@ If something goes wrong
   Picture wrong on the graphics card? Press Ctrl+A for the AGA screen. If you
   cannot see anything, remove the brackets from the tool type (AGA) in the icon
   of the program, or type MahjongDeluxe AGA in a Shell.
-  To start from scratch, delete MahjongDeluxe0921.save, MahjongDeluxe0921.bak
+  To start from scratch, delete MahjongDeluxe12.save, MahjongDeluxe12.bak
   and MahjongDeluxe.game.
+
+Changes in 1.2
+  - 200 new levels: geometric shapes, patterns, animals, buildings and other
+    pictures. Only level 1, the turtle, is still the same.
+  - Ticks and scores therefore start afresh. Your settings are kept, and the
+    files of 1.1 (MahjongDeluxe0921.save) are left alone.
 
 Changes in 1.1
   - The tiles cast shadows, so the layers are easier to tell apart. The key D

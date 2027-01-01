@@ -7,4 +7,4 @@ River Valley (assets/background2.rgba, assets/scene2.rgb): original 3D scene, mo
 Tile sets (assets/tileset1.rgba to tileset5.rgba): drawn by a script, including the marbling of the jade; the Chinese characters come from Noto Serif CJK (SIL Open Font License 1.1).
 Lettering of the menus and status lines: DejaVu fonts, see FONT-LICENSE.txt.
 Sound effects and music (assets/*.8svx, assets/music.mod): original, synthesised by tools/make_sounds.py.
-Layouts of the 201 levels (src/levels.h): newly generated for this game.
+Layouts of the 200 levels (src/levels.h): drawn for this game (tools/level_shapes.py).

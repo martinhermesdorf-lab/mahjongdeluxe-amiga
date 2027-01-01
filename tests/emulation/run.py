@@ -315,7 +315,7 @@ def sc_restart():
 def sc_nomode():
     st.avail-={0x50011000,0x50021000}; yield('key',' '); yield None; shot('n1'); yield('close',)
 sc_hd0=sc_p0=None
-script={'full':sc_full,'mode':sc_mode,'restart':sc_restart,'nomode':sc_nomode,'hd':sc_hd0,'p96':sc_p0,'prev':sc_p0,'snd':sc_p0,'menu':sc_p0,'mkey':sc_p0,'bg':sc_p0,'bg2':sc_p0,'bgmiss':sc_p0,'bgall':sc_p0,'new':sc_p0,'resume':sc_p0,'aga':sc_p0,'speed':sc_p0,'levels':sc_p0}[sys.argv[2]]
+script={'full':sc_full,'mode':sc_mode,'restart':sc_restart,'nomode':sc_nomode,'hd':sc_hd0,'p96':sc_p0,'prev':sc_p0,'snd':sc_p0,'menu':sc_p0,'mkey':sc_p0,'bg':sc_p0,'bg2':sc_p0,'bgmiss':sc_p0,'bgall':sc_p0,'new':sc_p0,'resume':sc_p0,'aga':sc_p0,'speed':sc_p0,'levels':sc_p0,'pages':sc_p0}[sys.argv[2]]
 if sys.argv[2]=='nomode': st.avail-={0x50011000,0x50021000}
 def sc_hd():
     yield('key',' '); yield None
@@ -416,6 +416,20 @@ def sc_levels():
         yield('key','\x1b')
     yield('key','\x1b'); yield('close',)
 if sys.argv[2]=='levels': script=sc_levels
+def sc_pages():
+    """every page of the level selection, then the boards given in LEVELS=page:cell of the easy, medium and hard group"""
+    yield('key',' '); yield None; yield MN(1)
+    for g in range(3):
+        yield L(230+g*137,114)
+        for p in range(6 if g<2 else 5): yield None; shot('p%d_%d'%(g,p)); yield L(500,420)
+    yield('key','\x1b')
+    for k,e in enumerate(os.environ.get('LEVELS','0:1 2:3 4:5').split()):
+        p,c=map(int,e.split(':'))
+        yield MN(1); yield L(230+k%3*137,114)
+        for i in range(p): yield L(500,420)
+        yield cell(c); yield None; shot('b%d'%k); yield('key','\x1b')
+    yield('close',)
+if sys.argv[2]=='pages': script=sc_pages
 st.script=script()
 t=time.time()
 rc=vm.main(cfg_files=[],args=sys.argv[3:])
