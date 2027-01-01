@@ -5,7 +5,7 @@ CC = $(PREFIX)/bin/m68k-amigaos-gcc
 # Sources are UTF-8, the fonts and the Amiga use Latin-1.
 CFLAGS = -finput-charset=UTF-8 -fexec-charset=ISO-8859-1 -m68030 -O2 -fomit-frame-pointer -Wall -Wno-misleading-indentation -Wno-pointer-sign
 LDFLAGS = -mcrt=nix20 -s
-EXE = MahjongDeluxe_1.2beta_GCC.exe
+EXE = MahjongDeluxe_1.2_GCC.exe
 PF = third_party/paulaframe
 OBJ = build/main.o build/mahjong.o build/scale.o build/sound.o $(PF)/paulaframe_os_extras.o
 

@@ -31,4 +31,5 @@
 - [x] V1.0: public GitHub and Aminet release.
 - [x] V1.1: tile shadows, two jade tile sets, Golden Dragon background, much faster on a 68030; tested by the project owner on a real 68030 with 16 MB and AGA and with PiStorm.
 - [x] V1.1: Aminet release.
-- [ ] V1.2: 200 new levels in clearly different shapes; to be tested by the project owner.
+- [x] V1.2: 200 new levels in clearly different shapes; beta approved by the project owner.
+- [ ] V1.2: Aminet, GitHub and itch.io release.
