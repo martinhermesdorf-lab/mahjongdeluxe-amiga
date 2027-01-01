@@ -159,7 +159,7 @@ void MahjongGetLevelInfo(int level, LevelInfo *info)
     if (level<1) level=1;
     if (level>LEVEL_COUNT) level=LEVEL_COUNT;
     info->number=level;
-    info->difficulty=level<=71?0:level<=141?1:2;
+    info->difficulty=level<=70?0:level<=140?1:2;
     info->seed=0x4D4A0000UL + (unsigned long)level*7919UL;
 }
 

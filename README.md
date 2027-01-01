@@ -5,7 +5,7 @@ Native Mahjong Solitaire for classic Amiga computers.
 ## English
 **Download:** [Aminet](https://aminet.net/package/game/think/MahjongDeluxe1.1) · [GitHub](https://github.com/martinhermesdorf-lab/mahjongdeluxe-amiga/releases/latest) · [itch.io](https://ghost-cologne.itch.io/mahjong-deluxe)
 
-Current version: **V1.1 GCC** (30 December 2026). Target: AmigaOS 3.x, 68030, RTG/Picasso96 (or AGA as a fallback), 16 MB Fast RAM, 1 MB Chip RAM. C and 68k assembly, built with GCC only ([build instructions](docs/BUILD-GCC.md)). 201 newly generated layouts (71 easy, 70 medium, 60 hard), five tile sets, tile shadows, graphical menus, Relax and Timed modes, hints, undo, shuffle notification, level completion, persistent progress, resume of an unfinished game, level selection with previews, English and German texts, selectable fullscreen screen mode, tile set preview, six selectable backgrounds, music and sound effects. Tested on real Amigas: with PiStorm and with a 68030, 16 MB and AGA.
+Current version: **V1.1 GCC** (30 December 2026). Target: AmigaOS 3.x, 68030, RTG/Picasso96 (or AGA as a fallback), 16 MB Fast RAM, 1 MB Chip RAM. C and 68k assembly, built with GCC only ([build instructions](docs/BUILD-GCC.md)). 200 layouts (70 easy, 70 medium, 60 hard), five tile sets, tile shadows, graphical menus, Relax and Timed modes, hints, undo, shuffle notification, level completion, persistent progress, resume of an unfinished game, level selection with previews, English and German texts, selectable fullscreen screen mode, tile set preview, six selectable backgrounds, music and sound effects. Tested on real Amigas: with PiStorm and with a 68030, 16 MB and AGA.
 
 Without a usable graphics card the game opens an AGA screen of 640 x 512 in 256 colours by itself. Ctrl+A switches between graphics card and AGA screen; the argument or tool type `AGA` forces the AGA screen. `tools/aga_palettes.py` computes its palettes, `tools/aga_pack.py` its ready made title and menu pictures; run both again after changing the pictures.
 
@@ -16,6 +16,9 @@ Aktuelle Version: **V1.1 GCC** mit deutschen und englischen Menüs, Level-Auswah
 
 ## Repository status
 This repository starts with V1.0; the development before it is summarised in the [changelog](CHANGELOG.md). See also the [roadmap](docs/ROADMAP.md).
+
+## Levels
+Level 1 is the traditional turtle. The other 199 are geometric shapes, patterns and small pictures, drawn for this game in `tools/level_shapes.py`. `tools/generate_levels.py` checks them, sorts them by difficulty and writes `src/levels.h`. They are new in 1.2, which is in beta; 1.1 had 201 other layouts.
 
 ## Sound
 Effects (`assets/*.8svx`) and music (`assets/music.mod`) are original and synthesised by `tools/make_sounds.py`. They can be replaced: effects as uncompressed 8 bit mono IFF 8SVX with 4000 to 28000 Hz, music as a four channel ProTracker module. Playback uses [PFPlayer (PaulaFrame)](https://github.com/Foxxxxman/pfplayer) 0.2.4 by Foxman (`third_party/paulaframe`), a prebuilt object that is free for any use; its source is not published, see [LICENSE-EXCEPTION.txt](LICENSE-EXCEPTION.txt). M (in the game) or J (anywhere) switches the music, K the effects.

@@ -2,7 +2,7 @@
  * Prints a checksum of all levels, hints and shuffles. It must not change when the engine is made
  * faster: players know the levels, and saved games depend on the shuffles.
  * cc -Isrc -o test_engine tests/test_engine.c src/mahjong.c && ./test_engine
- * Expected: 201 levels, sum 1fcdaf44 (the same as with the engine of version 1.0). */
+ * Expected: 200 levels, sum 237f3424 (levels of version 1.2; 1.0 and 1.1 had 201 levels, sum 1fcdaf44). */
 #include <stdio.h>
 #include "mahjong.h"
 static unsigned long sum=5381;
