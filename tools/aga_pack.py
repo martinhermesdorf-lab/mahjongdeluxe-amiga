@@ -63,6 +63,9 @@ for i in range(6): art('scene%d.rgb' % (i+1), 266, 196, 406, 113, 133, 98)
 for i, n in enumerate(('EASY', 'MEDIUM', 'HARD', 'LEVEL 1', 'LEVEL 71', 'LEVEL 141')): button(180+i%3*137, 96, 125, 36, n, 80)
 button(180, 403, 125, 40, 'PREVIOUS', 90); button(454, 403, 125, 40, 'NEXT', 90)
 
+for n in ('hudbr', 'hudbt', 'huddr', 'huddt'): art(n+'.rgb', 1488, 92, 8, 8, 744, 46)
+art('hud2.rgb', 1488, 92, 8, 54, 744, 46)
+
 entries = [('title', 640, 512, pens(scale('title.rgb', 1024, 768, 640, 512), 0, 0, 'aga0.pal').tobytes())]
 for (name, pw, ph), (aw, ah) in todo.items(): entries.append((name, pw, ph, scale(name, aw, ah, pw, ph).tobytes()))
 pos = 8+24*len(entries); head = b'MDP1'+struct.pack('>I', len(entries)); data = b''

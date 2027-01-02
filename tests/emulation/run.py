@@ -408,8 +408,8 @@ if sys.argv[2]=='speed': script=sc_speed
 def sc_hud():
     """the four buttons in the header, by mouse; then German and the end of the time"""
     yield('key',' '); yield None; yield('key','\r'); yield None; shot('u0_board')
-    yield L(455,41); yield None; shot('u1_hint'); yield from play('hud',2); yield L(525,41); yield None; shot('u2_undo')
-    yield L(605,41); yield None; shot('u3_shuffle'); yield L(700,41); yield None; shot('u4_menu')
+    yield L(450,30); yield None; shot('u1_hint'); yield from play('hud',2); yield L(520,30); yield None; shot('u2_undo')
+    yield L(605,30); yield None; shot('u3_shuffle'); yield L(700,30); yield None; shot('u4_menu')
     yield MN(2,1); yield L(290,410); yield None; shot('u5_settings'); yield L(480,252); yield None; shot('u6_settings')
     yield L(300,460); yield L(470,410); yield L(300,460); yield MN(0,1); yield None; shot('u7_timed')
     st.skew=getattr(st,'skew',0)+100000; yield('tick',); yield None; shot('u8_time_up'); yield('key','r'); yield None; shot('u9_restart'); yield('close',)

@@ -41,3 +41,4 @@
 - [ ] V1.4 beta: statistics (games played and solved, times, winning streak); idea of a player.
 - [ ] V1.4 beta: difficulty only in timed mode; relax mode shows one plain list of 200 levels; idea of a player.
 - [ ] V1.4 beta: black margins beside the picture (pen of their own instead of the dark green one); remark of a player.
+- [ ] V1.4 beta: new header in marble and gold.

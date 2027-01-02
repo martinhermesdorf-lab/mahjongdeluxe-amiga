@@ -752,9 +752,9 @@ static void MenuWrite(struct RastPort *rp,UBYTE *p,int stride,int x,int y,int w,
 static void DropMenuEntry(int i){if(menu_cache[i].data){FreeMem(menu_cache[i].data,menu_cache[i].size);menu_cache_bytes-=menu_cache[i].size;menu_cache[i].data=NULL;}}
 static int MenuVictim(void){int i,v=-1;for(i=0;i<MENU_ENTRIES;i++)if(menu_cache[i].data&&strcmp(menu_cache[i].name,"panel.rgb")&&(v<0||menu_cache[i].stamp<menu_cache[v].stamp))v=i;return v;}
 
-static UBYTE *menu_font=NULL,*menu_panel=NULL;
+static UBYTE *menu_font=NULL,*menu_panel=NULL,*header_font=NULL;
 static int menu_hits,menu_misses,menu_scaled;
-static void FreeMenuCache(void){int i;WaitBlit();for(i=0;i<MENU_ENTRIES;i++)if(menu_cache[i].data){FreeMem(menu_cache[i].data,menu_cache[i].size);menu_cache[i].data=NULL;}menu_cache_bytes=0;last_menu=-1;if(menu_font){FreeMem(menu_font,GOLD_SIZE);menu_font=NULL;}if(menu_panel){FreeMem(menu_panel,465UL*445*3);menu_panel=NULL;}}
+static void FreeMenuCache(void){int i;WaitBlit();for(i=0;i<MENU_ENTRIES;i++)if(menu_cache[i].data){FreeMem(menu_cache[i].data,menu_cache[i].size);menu_cache[i].data=NULL;}menu_cache_bytes=0;last_menu=-1;if(menu_font){FreeMem(menu_font,GOLD_SIZE);menu_font=NULL;}if(menu_panel){FreeMem(menu_panel,465UL*445*3);menu_panel=NULL;}if(header_font){FreeMem(header_font,GOLD_SIZE);header_font=NULL;}}
 static UBYTE *MenuSource(const char *name,ULONG size,UBYTE **slot){UBYTE *p;if(*slot)return *slot;p=ReadAsset(name,size);if(p&&AvailMem(MEMF_FAST)>MENU_RESERVE)*slot=p;return p;}
 static int MenuArt(struct RastPort *rp,const char *name,int aw,int ah,int x,int y,int w,int h){
  UBYTE *art,*buf=NULL; int pw=sx(x+w)-sx(x),ph=sy(y+h)-sy(y),i,slot=-1,rows,base,ok=1; ULONG size,bytes; char path[100];
@@ -788,21 +788,24 @@ static int MenuArt(struct RastPort *rp,const char *name,int aw,int ah,int x,int 
 struct GoldColumn { ULONG cell; UBYTE n,blank; };  /* place in the lettering, width of the source area */
 /* The text on the plain panel: strength is the mean of the lettering mask over the source area of
  * one screen pixel, so that thin strokes survive. block holds the panel already. */
-static void GoldLetters(UBYTE *block,const UBYTE *font,const char *str,int n,int pw,int ph){
- static struct GoldColumn col[1024]; const struct GoldColumn *q; const UBYTE *cell; UBYTE *row; int xx,yy,k,c,gx,m,x,y,gy,rows,sum,alpha,v,g1,g2;
+/* colour: red, green and blue at the top, and how much green and blue lose per row of the mask. */
+static const UBYTE gold_ink[4]={255,235,140,1};
+#define LETTER_COLUMNS 2048
+static void Letters(UBYTE *block,int stride,const UBYTE *ink,const UBYTE *font,const char *str,int n,int pw,int ph){
+ static struct GoldColumn col[LETTER_COLUMNS]; const struct GoldColumn *q; const UBYTE *cell; UBYTE *row; int xx,yy,k,c,gx,m,x,y,gy,rows,sum,alpha,v,g0,g1,g2;
  for(xx=0;xx<pw;xx++){
   k=xx*n*24/pw;c=Glyph(str[k/24]);gx=k%24;m=(xx+1)*n*24/pw-k;if(m<1)m=1;if(gx+m>24)m=24-gx;
   col[xx].cell=(c/16*48)*384+(c%16)*24+gx;col[xx].n=m;col[xx].blank=!c;
  }
  for(yy=0;yy<ph;yy++){
-  gy=yy*48/ph;rows=(yy+1)*48/ph-gy;if(rows<1)rows=1;g1=235-gy;g2=140-gy;
-  for(xx=0,q=col,row=block+(ULONG)yy*pw*3;xx<pw;xx++,q++,row+=3){
+  gy=yy*48/ph;rows=(yy+1)*48/ph-gy;if(rows<1)rows=1;g0=ink[0];g1=ink[1]-gy*ink[3];g2=ink[2]-gy*ink[3];
+  for(xx=0,q=col,row=block+(ULONG)yy*stride;xx<pw;xx++,q++,row+=3){
    if(q->blank)continue;
    cell=font+(ULONG)gy*384+q->cell;m=q->n;sum=0;
    for(y=rows;y>0;y--,cell+=384)for(x=0;x<m;x++)sum+=cell[x];
    if(!sum||!(alpha=(UWORD)sum/(UWORD)(m*rows)))continue;
    c=255-alpha;
-   v=(UWORD)row[0]*(UWORD)c+(UWORD)255*(UWORD)alpha+127;row[0]=DIV255(v);
+   v=(UWORD)row[0]*(UWORD)c+(UWORD)g0*(UWORD)alpha+127;row[0]=DIV255(v);
    v=(UWORD)row[1]*(UWORD)c+(UWORD)g1*(UWORD)alpha+127;row[1]=DIV255(v);
    v=(UWORD)row[2]*(UWORD)c+(UWORD)g2*(UWORD)alpha+127;row[2]=DIV255(v);
   }
@@ -824,7 +827,7 @@ static void GoldSay(struct RastPort *rp,int x,int y,const char *str){
  panel=scaledpanel&&block&&pw<=1024?NULL:MenuSource("PROGDIR:assets/panel.rgb",465UL*445*3,&menu_panel);
  if(font&&block&&scaledpanel&&pw<=1024){
   for(yy=0;yy<ph;yy++)memcpy(block+(ULONG)yy*pw*3,scaledpanel+(ULONG)(sy(y-h)+yy-sy(58))*pstride+3*(sx(x)-sx(148)),pw*3);
-  GoldLetters(block,font,str,n,pw,ph);MenuWrite(rp,block,pw*3,sx(x),sy(y-h),pw,ph);
+  Letters(block,pw*3,gold_ink,font,str,n,pw,ph);MenuWrite(rp,block,pw*3,sx(x),sy(y-h),pw,ph);
  }else if(font&&panel&&row){for(yy=0;yy<ph;yy++){if(block)row=block+(ULONG)yy*pw*3;gy=yy*48/ph;gold[0]=255;gold[1]=235-gy;gold[2]=140-gy;for(xx=0;xx<pw;xx++){
  k=xx*n*24/pw;c=Glyph(str[k/24]);gx=k%24;alpha=GoldAlpha(font+(c/16*48)*384UL+(c%16)*24,gx,gx+(xx+1)*n*24/pw-k,gy,(yy+1)*48/ph);
  if(scaledpanel){UBYTE *bg=scaledpanel+(ULONG)(sy(y-h)+yy-sy(58))*pstride+3*(sx(x)+xx-sx(148));for(ch=0;ch<3;ch++)row[xx*3+ch]=(bg[ch]*(255-alpha)+gold[ch]*alpha+127)/255;continue;}
@@ -1116,38 +1119,77 @@ static int HudEnd(struct RastPort *rp,int x,int y){int pw=sx(x+hud_w)-sx(x),ph=s
 static char hud_shown[2][100];
 static int HudSame(int i,const char *line){if(!strcmp(hud_shown[i],line))return 1;strcpy(hud_shown[i],line);return 0;}
 static void HudForget(void){hud_shown[0][0]=hud_shown[1][0]=0;}
-/* The buttons at the right end of the header: label, left edge (760 x 560 coordinates) and width. */
+/* The buttons at the right end of the header: label, left edge (760 x 560 coordinates) and width.
+ * They are part of the pictures of tools/hud_art.py, which has the same numbers. */
 #define HUD_BUTTONS 4
+#define HUD_Y 8                                /* two lines of this height from here on */
+#define HUD_H 46
 static const char *HudButton(int i,int *x,int *w){
  const char *labels[]={T("H HINT","H TIPP"),T("U UNDO","U ZURÜCK"),T("S SHUFFLE","S MISCHEN"),T("ESC MENU","ESC MENÜ")};
  int j;
- *x=747;
- for(j=HUD_BUTTONS-1;j>=i;j--){*w=9*(int)strlen(labels[j])+14;*x-=*w+(j<HUD_BUTTONS-1?3:0);}
+ *x=740;
+ for(j=HUD_BUTTONS-1;j>=i;j--){*w=9*(int)strlen(labels[j])+13;*x-=*w+(j<HUD_BUTTONS-1?5:0);}
  return labels[i];
 }
-static void HudLine(struct RastPort *rp,int i,const char *line){
- int y=i?61:22,b,x,w; const char *t;
- if(HudSame(i,line))return;
- if(rtg&&HudBegin(744,39)){
-  HudText(16,10,line,10);
-  if(!i)for(b=0;b<HUD_BUTTONS;b++){t=HudButton(b,&x,&w);HudBox(x-8,6,w,27,1);HudText(x-1,11,t,9);}
+/* Texts in one line of the header, every letter 9 wide. */
+struct HudWord { int x; const char *text; };
+static int ArtCached(const char *name,int pw,int ph){int i;for(i=0;i<MENU_ENTRIES;i++)if(menu_cache[i].data&&menu_cache[i].w==pw&&menu_cache[i].h==ph&&!strcmp(menu_cache[i].name,name))return 1;return 0;}
+/* One line: the picture, kept in its size on screen, and the texts on it. 0 without the memory to
+ * keep it, since reading it from disk for every move would take too long. */
+static int HudPicture(struct RastPort *rp,int y,const char *name,const struct HudWord *word,int words){
+ static const UBYTE light[4]={255,246,216,1},dark[4]={16,6,10,0};
+ int pw,ph,ok,k,n,x0,x1,y0,y1,d,stride; ULONG size; UBYTE *buf;
+ if(!rtg||menu_comp)return 0;
+ mcx=sx(8);mcy=sy(y);mcw=pw=sx(752)-mcx;mch=ph=sy(y+HUD_H)-mcy;if(pw<=0||ph<=0||pw>16000)return 0;
+ size=(ULONG)pw*ph*3;stride=pw*3;
+ if(!ArtCached(name,pw,ph)&&AvailMem(MEMF_FAST)<2*size+MENU_RESERVE+GOLD_SIZE+1488UL*92*3)return 0;
+ if(!MenuSource("PROGDIR:assets/hudfont.mask",GOLD_SIZE,&header_font)||!header_font)return 0;
+ if(!(buf=AllocMem(size,MEMF_FAST|MEMF_PUBLIC)))return 0;
+ menu_comp=buf;mcfailed=0;ok=MenuArt(rp,name,1488,92,8,y,744,HUD_H)&&!mcfailed;menu_comp=NULL;
+ if(ok){
+  d=sh/560;if(d<1)d=1;
+  for(k=0;k<words;k++)if((n=strlen(word[k].text))){
+   x0=sx(word[k].x)-mcx;x1=sx(word[k].x+9*n)-mcx;y0=sy(y+13)-mcy;y1=sy(y+33)-mcy;
+   if(x0<0||x1+d>pw||y1+d>ph||x1-x0>LETTER_COLUMNS||x1<=x0)continue;
+   Letters(buf+((ULONG)(y0+d)*pw+x0+d)*3,stride,dark,header_font,word[k].text,n,x1-x0,y1-y0);
+   Letters(buf+((ULONG)y0*pw+x0)*3,stride,light,header_font,word[k].text,n,x1-x0,y1-y0);
+  }
+  RGBWrite(rp,buf,stride,mcx,mcy,pw,ph);WaitBlit();
+ }
+ FreeMem(buf,size);return ok;
+}
+/* The same with little memory: marble and plain letters only. */
+static void HudPlain(struct RastPort *rp,int y,const struct HudWord *word,int words,int buttons){
+ int b,k,x,w; const char *t;
+ if(rtg&&HudBegin(744,HUD_H)){
+  for(k=0;k<words;k++)HudText(word[k].x-8,15,word[k].text,9);
+  for(b=0;b<buttons;b++){t=HudButton(b,&x,&w);HudBox(x-8,7,w,33,1);HudText(x-1,15,t,9);}
   if(HudEnd(rp,8,y))return;
  }
- Pen(rp,48);Fill(rp,8,y,751,y+38);Pen(rp,50);Say(rp,24,y+24,line);
- if(!i)for(b=0;b<HUD_BUTTONS;b++){t=HudButton(b,&x,&w);Button(rp,x,y+6,w,27,t,0);}
+ Pen(rp,48);Fill(rp,8,y,751,y+HUD_H-1);
+ for(k=0;k<words;k++){Pen(rp,50);Say(rp,word[k].x,y+28,word[k].text);}
+ for(b=0;b<buttons;b++){t=HudButton(b,&x,&w);Button(rp,x,y+7,w,33,t,0);}
 }
 static int level_failed=0;
 static void DrawHeader(struct RastPort *rp){
- char line[100];
- sprintf(line,T("LEVEL %03d   %s%sPAIRS LEFT: %d","LEVEL %03d   %s%sNOCH %d PAARE"),current_level,timed?GroupName(Group(current_level)):"",timed?"   ":"",MahjongRemaining(tiles)/2);HudLine(rp,0,line);
+ char level[16],pairs[32],all[100],name[16]; const char *group=GroupName(Group(current_level)); struct HudWord word[3];
+ sprintf(level,"LEVEL %03d",current_level);sprintf(pairs,T("PAIRS LEFT: %d","NOCH %d PAARE"),MahjongRemaining(tiles)/2);
+ sprintf(all,"%s %s %s",level,pairs,timed?group:"");if(HudSame(0,all))return;
+ word[0].x=26;word[0].text=level;
+ word[1].x=timed?231:146;word[1].text=pairs;
+ word[2].x=146+(76-9*(int)strlen(group))/2;word[2].text=group;
+ sprintf(name,"hud%c%c.rgb",german?'d':'b',timed?'t':'r');
+ if(!HudPicture(rp,HUD_Y,name,word,timed?3:2))HudPlain(rp,HUD_Y,word,timed?3:2,HUD_BUTTONS);
 }
 static void DrawMode(struct RastPort *rp){
- char line[100];
+ char line[100]; struct HudWord word;
  if(level_failed)strcpy(line,T("LEVEL GENERATION FAILED - PLEASE REPORT THIS","LEVEL NICHT ERZEUGT - BITTE MELDEN"));
- else if(expired)sprintf(line,T("TIME UP - R: RESTART     SCORE: %lu","ZEIT UM - R: NEU STARTEN     PUNKTE: %lu"),score);
- else if(timed)sprintf(line,T("TIME: %lu:%02lu     SCORE: %lu     SHUFFLE: %d/5","ZEIT: %lu:%02lu     PUNKTE: %lu     MISCHEN: %d/5"),elapsed/60,elapsed%60,score,5-shuffles);
+ else if(expired)sprintf(line,T("TIME UP - R: RESTART   SCORE: %lu","ZEIT UM - R: NEU STARTEN   PUNKTE: %lu"),score);
+ else if(timed)sprintf(line,T("TIME: %2lu:%02lu   SCORE: %lu   SHUFFLE: %d/5","ZEIT: %2lu:%02lu   PUNKTE: %lu   MISCHEN: %d/5"),elapsed/60,elapsed%60,score,5-shuffles);
  else strcpy(line,T("RELAX MODE - NO TIME OR SCORE","ENTSPANNT - OHNE ZEIT UND PUNKTE"));
- HudLine(rp,1,line);
+ if(HudSame(1,line))return;
+ word.x=380-9*(int)strlen(line)/2;word.text=line;
+ if(!HudPicture(rp,HUD_Y+HUD_H,"hud2.rgb",&word,1))HudPlain(rp,HUD_Y+HUD_H,&word,1,0);
 }
 static void DrawClock(struct Window *w){DrawMode(w->RPort);}
 static void HudCenter(int x,int w,int y,const char *t){HudText(x+(w-10*(int)strlen(t))/2,y,t,10);}
@@ -1643,7 +1685,7 @@ int main(int argc,char **argv)
             ReplyMsg((struct Message *)msg);
             if(splash&&(cls==IDCMP_VANILLAKEY||(cls==IDCMP_MOUSEBUTTONS&&code==SELECTDOWN))){splash=0;if(aga)AgaPalette(win,background+1);SoundPlay(SND_BUTTON);DrawTitle(win);continue;}
             if(cls==IDCMP_MOUSEBUTTONS && code==SELECTDOWN && !screen_mode && sw>0 && sh>0){code=MenuHit((long)(mx-ox)*760/sw,(long)(my-oy)*560/sh); if(code){cls=IDCMP_VANILLAKEY;if(code!='k')SoundPlay(SND_BUTTON);}}
-            if(cls==IDCMP_MOUSEBUTTONS && code==SELECTDOWN && screen_mode && my>=sy(28)&&my<sy(55)){
+            if(cls==IDCMP_MOUSEBUTTONS && code==SELECTDOWN && screen_mode && my>=sy(14)&&my<sy(50)){
                 int bi,bx,bw;for(bi=0;bi<HUD_BUTTONS;bi++){HudButton(bi,&bx,&bw);if(mx>=sx(bx)&&mx<sx(bx+bw)){code=bi==0?'h':bi==1?'u':bi==2?'s':27;cls=IDCMP_VANILLAKEY;if(bi!=2)SoundPlay(SND_BUTTON);break;}}
             }
             if(cls==IDCMP_CLOSEWINDOW) { running=FALSE; break; }

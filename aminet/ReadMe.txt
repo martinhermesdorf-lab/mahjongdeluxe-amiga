@@ -51,6 +51,8 @@ Changes in 1.4 beta
     from the first pair you remove.
   - Easy, medium and hard only exist in Timed mode. Relax mode has all 200
     levels in one list.
+  - New header above the board: red and violet marble in a golden frame,
+    buttons like tiles and letters that are easier to read.
   - The margins beside the picture are black.
 
 Changes in 1.3

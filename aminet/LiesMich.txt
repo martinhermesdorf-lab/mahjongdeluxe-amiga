@@ -54,6 +54,8 @@ Neu in 1.4 beta
     Eine Partie zählt ab dem ersten abgeräumten Paar.
   - Die Schwierigkeitsgrade gibt es nur noch beim Spiel auf Zeit. Ohne Uhr sind
     alle 200 Level in einer Liste.
+  - Neuer Kopf über dem Spielfeld: roter und violetter Marmor mit Goldrahmen,
+    Knöpfe wie Spielsteine und eine besser lesbare Schrift.
   - Die Ränder neben dem Bild sind schwarz.
 
 Neu in 1.3
