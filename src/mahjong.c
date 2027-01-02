@@ -181,7 +181,7 @@ static void make_geometry(Tile tiles[TILE_COUNT], int level)
  * Their faces are assigned identically. The pair is then removed in the
  * temporary board, so the resulting face assignment has a known solution.
  */
-static int create_solution_types(Tile tiles[TILE_COUNT], unsigned long seed)
+static int create_solution_types(Tile tiles[TILE_COUNT], unsigned long seed, int shift, const unsigned char *faces)
 {
     Tile work[TILE_COUNT];
     int order[TILE_COUNT];
@@ -195,8 +195,8 @@ static int create_solution_types(Tile tiles[TILE_COUNT], unsigned long seed)
             if (is_free[i]) free_list[count++]=i;
         if (count<2) return 0;
         /* Deterministically vary which currently-free pair is peeled. */
-        a=(int)(next_random(&rnd)%(unsigned long)count);
-        b=(int)(next_random(&rnd)%(unsigned long)(count-1));
+        a=(int)((next_random(&rnd)>>shift)%(unsigned long)count);
+        b=(int)((next_random(&rnd)>>shift)%(unsigned long)(count-1));
         if (b>=a) b++;
         i=free_list[a]; j=free_list[b];
         order[step++]=i; order[step++]=j;
@@ -208,6 +208,7 @@ static int create_solution_types(Tile tiles[TILE_COUNT], unsigned long seed)
     for (i=0;i<step;i+=2) {
         /* Shared face IDs match the 34 atlas entries. */
         int face=(i/2)%34;
+        if (faces) face=faces[face];
         tiles[order[i]].type=face;
         tiles[order[i+1]].type=face;
     }
@@ -223,10 +224,37 @@ int MahjongInitLevel(Tile tiles[TILE_COUNT], int level)
     for (attempt=0;attempt<2048;attempt++) {
         int i;
         for (i=0;i<TILE_COUNT;i++) tiles[i].removed=i>=original_count[info.number-1];
-        if (create_solution_types(tiles,info.seed+(unsigned long)attempt*104729UL) && MahjongValidateLevel(tiles))
+        if (create_solution_types(tiles,info.seed+(unsigned long)attempt*104729UL,0,NULL) && MahjongValidateLevel(tiles))
             return 1;
     }
     return 0;
+}
+
+int MahjongLayout(Tile tiles[TILE_COUNT], int level)
+{
+    if (level<1 || level>LEVEL_COUNT) return 0;
+    make_geometry(tiles,level);
+    return 1;
+}
+
+/* The tiles are laid in pairs along a way to take them all away, so every board can be solved.
+ * Boards that even the first matching pairs solve are preferred, as in the levels of their own;
+ * the number of tries is limited, since some layouts need many and a 68030 has to wait. */
+#define DEAL_TRIES 24
+int MahjongDeal(Tile tiles[TILE_COUNT], int level, unsigned long seed)
+{
+    unsigned char faces[34], swap;
+    unsigned long rnd=seed&0x7fffffffUL;
+    int i,j,attempt,built=0;
+    if (!seed) return MahjongInitLevel(tiles,level);
+    if (!MahjongLayout(tiles,level)) return 0;
+    for (i=0;i<34;i++) faces[i]=i;
+    for (i=33;i>0;i--) { j=(int)((next_random(&rnd)>>12)%(unsigned long)(i+1)); swap=faces[i]; faces[i]=faces[j]; faces[j]=swap; }
+    for (attempt=0;attempt<2048 && (attempt<DEAL_TRIES || !built);attempt++) {
+        built=create_solution_types(tiles,next_random(&rnd),12,faces);
+        if (built && MahjongValidateLevel(tiles)) break;
+    }
+    return built;
 }
 
 /* Reconstruct the intended removal path from deterministic generation. */

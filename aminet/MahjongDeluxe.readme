@@ -3,7 +3,7 @@ Kurz:         Mahjong-Solitaire, 200 Ebenen, RTG/AGA
 Author:       @AUTHOR@
 Uploader:     @UPLOADER@
 Type:         game/think
-Version:      1.3
+Version:      1.4beta
 Architecture: m68k-amigaos >= 3.0
 Requires:     68030, RTG or AGA, 16 MB Fast RAM
 Distribution: Aminet
@@ -26,6 +26,15 @@ Remove all tiles by picking pairs of matching free tiles.
 
 Version 1.3 was tested as a beta on a real Amiga with a 68030 and AGA, on an
 Amiga with PiStorm and in FS-UAE.
+
+Changes in 1.4 beta
+-------------------
+- The tiles are dealt anew at each start of a level, always solvable; R and
+  continued games keep their tiles
+- Statistics: games played and solved, times, games solved in a row
+- Easy, medium and hard only in Timed mode; Relax mode has one list of levels
+- New header in marble and gold, with buttons like tiles
+- Black margins beside the picture
 
 Changes in 1.3
 --------------
@@ -80,6 +89,15 @@ und Soundeffekte.
 
 Die 1.3 wurde als Beta auf einem echten Amiga mit 68030 und AGA, auf einem
 Amiga mit PiStorm und in FS-UAE getestet.
+
+Neu in 1.4 beta
+---------------
+- Die Steine werden bei jedem Start eines Levels neu verteilt und lassen sich
+  immer abraeumen; R und fortgesetzte Spiele behalten ihre Steine
+- Statistik: gespielte und geloeste Partien, Zeiten, geloest in Folge
+- Schwierigkeitsgrade nur noch beim Spiel auf Zeit, sonst eine Levelliste
+- Neuer Kopf in Marmor und Gold, mit Knoepfen wie Spielsteine
+- Schwarze Raender neben dem Bild
 
 Neu in 1.3
 ----------

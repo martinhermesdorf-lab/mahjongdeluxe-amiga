@@ -29,7 +29,7 @@
 unsigned long __stack=131072;
 extern void __stkinit(void);
 void *__stkinit_ref=(void *)__stkinit;
-__attribute__((used)) static const char version_tag[]="$VER: MahjongDeluxe 1.3 (2.1.2027)";
+__attribute__((used)) static const char version_tag[]="$VER: MahjongDeluxe 1.4beta (2.1.2027)";
 #include <graphics/view.h>
 #include <graphics/gfxbase.h>
 #include <intuition/intuitionbase.h>
@@ -264,6 +264,7 @@ static int timed=0, undo_count=0, ua[TILE_COUNT/2], ub[TILE_COUNT/2], expired=0,
 static ULONG started, elapsed, score;
 static int shuffles=0, no_moves=0;
 static unsigned long shuffle_seed=1234567UL;
+static unsigned long deal_seed=0;              /* of the board, 0 = the fixed one of 1.3 and before */
 static unsigned char solved[LEVEL_COUNT];
 static unsigned long best[LEVEL_COUNT];
 static int pref_x=20,pref_y=10,pref_w=760,pref_h=560;
@@ -299,26 +300,91 @@ static void SavePrefs(struct Window *w){
  if(ok){remove(SAVE_BAK);rename(SAVE_FILE,SAVE_BAK);if(rename(SAVE_TMP,SAVE_FILE)!=0){rename(SAVE_BAK,SAVE_FILE);ok=0;}}
  if(!ok){save_error=1;puts("WARNING: cannot save progress");}
 }
-/* First level and number of levels of a difficulty. */
-static const int group_first[3]={1,71,141},group_count[3]={70,70,60};
+/* First level and number of levels of a difficulty; the last entry is all levels, for the relax mode. */
+#define ALL_LEVELS 3
+static const int group_first[4]={1,71,141,1},group_count[4]={70,70,60,LEVEL_COUNT};
 static int Group(int level){return level<=70?0:level<=140?1:2;}
 static ULONG TimeLimit(void){return 900-Group(current_level)*180;}
+/* Statistics of all games, in a file of their own. A game counts from its first pair on. */
+#define STAT_FILE "PROGDIR:MahjongDeluxe.stats"
+#define STAT_TMP "PROGDIR:MahjongDeluxe.stmp"
+struct LevelStat { unsigned long played,solved,unaided,measured,total,best; }; /* times in seconds, of the measured games */
+static struct LevelStat stats[LEVEL_COUNT];
+static unsigned long streak=0,longest=0,open_game=0; /* open_game: the last counted game is not finished */
+static int stats_dirty=0;
+static int game_counted=0,game_aided=0,game_measured=1; /* of the game on the board */
+static ULONG play_base=0,play_since=0;         /* its time: seconds before it was continued, and when that was */
+static unsigned long GameSum(unsigned long sum,long v){return ((sum*33)^(unsigned long)v)&0xffffffUL;}
+static ULONG PlayTime(void){ULONG s,u;CurrentTime(&s,&u);s=s>play_since?s-play_since+play_base:play_base;return s>359999UL?359999UL:s;}
+static void PlayClock(ULONG base){ULONG u;play_base=base;CurrentTime(&play_since,&u);}
+static void LoadStats(void){
+ static struct LevelStat in[LEVEL_COUNT]; /* 0 at the start, read only once */
+ FILE *f=fopen(STAT_FILE,"r"); char magic[12]; long v[7],n=0; unsigned long sum=0,want; int i,ok;
+ if(!f)return;
+ ok=fscanf(f,"%11s%ld%ld%ld",magic,&v[0],&v[1],&v[2])==4&&!strcmp(magic,"MDSTAT1")&&v[0]>=0&&v[1]>=v[0]&&(v[2]==0||v[2]==1);
+ for(i=0;ok&&i<3;i++)sum=GameSum(sum,v[i]);
+ if(ok){streak=v[0];longest=v[1];open_game=v[2];}
+ while(ok&&(ok=fscanf(f,"%ld",&n)==1)&&n){
+  ok=n>0&&n<=LEVEL_COUNT;sum=GameSum(sum,n);
+  for(i=0;ok&&i<6;i++){ok=fscanf(f,"%ld",&v[i])==1&&v[i]>=0;sum=GameSum(sum,v[i]);}
+  if(ok&&(v[1]>v[0]||v[2]>v[1]||v[3]>v[1]))ok=0;
+  if(ok){struct LevelStat *s=&in[n-1];s->played=v[0];s->solved=v[1];s->unaided=v[2];s->measured=v[3];s->total=v[4];s->best=v[5];}
+ }
+ ok=ok&&fscanf(f,"%lu",&want)==1&&want==sum;
+ fclose(f);
+ if(ok)memcpy(stats,in,sizeof stats);else{streak=longest=open_game=0;Log("Statistics are damaged and start afresh");}
+}
+static void SaveStats(void){
+ FILE *f; int i,k,ok; unsigned long sum=0; long v[7];
+ if(!stats_dirty)return;
+ if(!(f=fopen(STAT_TMP,"w"))){Log("WARNING: cannot save the statistics");return;}
+ ok=fprintf(f,"MDSTAT1 %lu %lu %lu\n",streak,longest,open_game)>0;
+ sum=GameSum(GameSum(GameSum(sum,streak),longest),open_game);
+ for(i=0;i<LEVEL_COUNT;i++)if(stats[i].played){
+  v[0]=i+1;v[1]=stats[i].played;v[2]=stats[i].solved;v[3]=stats[i].unaided;v[4]=stats[i].measured;v[5]=stats[i].total;v[6]=stats[i].best;
+  for(k=0;k<7;k++){sum=GameSum(sum,v[k]);if(fprintf(f,"%ld%c",v[k],k<6?' ':'\n')<0)ok=0;}
+ }
+ if(fprintf(f,"0 %lu\n",sum)<0)ok=0;
+ if(fclose(f)!=0)ok=0;
+ if(ok){remove(STAT_FILE);ok=!rename(STAT_TMP,STAT_FILE);}
+ if(ok)stats_dirty=0;else{remove(STAT_TMP);Log("WARNING: cannot save the statistics");}
+}
+/* After each pair: the first one makes it a game. Another game left unfinished ends the streak. */
+static void CountGame(void){
+ if(game_counted)return;
+ if(open_game)streak=0;
+ game_counted=1;open_game=1;stats[current_level-1].played++;stats_dirty=1;
+}
+static void CountEnd(int won){
+ struct LevelStat *s=&stats[current_level-1]; ULONG t=PlayTime();
+ if(!game_counted)return;
+ open_game=0;stats_dirty=1;
+ if(!won)streak=0;
+ else{
+  s->solved++;if(!game_aided)s->unaided++;
+  if(++streak>longest)longest=streak;
+  if(game_measured){if(!s->measured||t<s->best)s->best=t;s->measured++;s->total+=t;}
+ }
+ SaveStats();
+}
 /* One unfinished game in its own file, written when the player leaves the board. */
 #define GAME_FILE "PROGDIR:MahjongDeluxe.game"
 #define GAME_TMP "PROGDIR:MahjongDeluxe.gtmp"
 static int game_saved=0;                       /* the file holds the game on the board */
 static int resume_level=0,resume_tiles=0;      /* contents of the file, 0 = none */
 static int board_count;
-static unsigned long GameSum(unsigned long sum,long v){return ((sum*33)^(unsigned long)v)&0xffffffUL;}
+#define GAME_HEAD 11                           /* numbers at the start of the file; 8 in 1.3 and before */
 static void DeleteGame(void){remove(GAME_FILE);game_saved=resume_level=0;}
 static void SaveGame(void){
- FILE *f; int i,ok,rem=MahjongRemaining(tiles); unsigned long sum=0; long head[8];
+ FILE *f; int i,ok,rem=MahjongRemaining(tiles); unsigned long sum=0; long head[GAME_HEAD];
+ SaveStats();
  if(finished||expired){if(game_saved)DeleteGame();return;}
  if(!game_saved&&rem==board_count)return;     /* nothing played: keep an older saved game */
  if(!(f=fopen(GAME_TMP,"w"))){Log("WARNING: cannot save the game");return;}
  head[0]=current_level;head[1]=timed;head[2]=elapsed;head[3]=score;head[4]=shuffles;head[5]=shuffle_seed&0x7fffffffUL;head[6]=undo_count;head[7]=board_count;
- ok=fprintf(f,"MDGAME2\n")>0;
- for(i=0;i<8;i++){sum=GameSum(sum,head[i]);if(fprintf(f,"%ld\n",head[i])<0)ok=0;}
+ head[8]=deal_seed;head[9]=PlayTime();head[10]=game_counted|game_aided<<1|game_measured<<2;
+ ok=fprintf(f,"MDGAME3\n")>0;
+ for(i=0;i<GAME_HEAD;i++){sum=GameSum(sum,head[i]);if(fprintf(f,"%ld\n",head[i])<0)ok=0;}
  for(i=0;i<undo_count;i++){sum=GameSum(GameSum(sum,ua[i]),ub[i]);if(fprintf(f,"%d %d\n",ua[i],ub[i])<0)ok=0;}
  for(i=0;i<board_count;i++){sum=GameSum(GameSum(sum,tiles[i].type),tiles[i].removed);if(fprintf(f,"%d %d\n",tiles[i].type,tiles[i].removed)<0)ok=0;}
  if(fprintf(f,"%lu\n",sum)<0)ok=0;
@@ -330,12 +396,14 @@ static void SaveGame(void){
 /* Read the saved game; with apply it is put on the board. A damaged file is ignored. */
 static int LoadGame(int apply){
  static int la[TILE_COUNT/2],lb[TILE_COUNT/2],type[TILE_COUNT],gone[TILE_COUNT],faces[TILE_COUNT/2];
- FILE *f=fopen(GAME_FILE,"r"); char magic[12]; long head[8]; unsigned long sum=0,want; int i,n=0,ok; const unsigned char (*xyz)[3];
+ FILE *f=fopen(GAME_FILE,"r"); char magic[12]; long head[GAME_HEAD]; unsigned long sum=0,want; int i,n=0,ok,heads=8; const unsigned char (*xyz)[3];
  resume_level=0;
  if(!f)return 0;
- ok=fscanf(f,"%11s",magic)==1&&!strcmp(magic,"MDGAME2");
- for(i=0;ok&&i<8;i++){ok=fscanf(f,"%ld",&head[i])==1;if(ok)sum=GameSum(sum,head[i]);}
- ok=ok&&head[0]>=1&&head[0]<=LEVEL_COUNT&&(head[1]==0||head[1]==1)&&head[2]>=0&&head[2]<=900-Group(head[0])*180&&head[3]>=0&&head[3]<=1000000&&head[4]>=0&&head[4]<=5&&head[7]==MahjongGeometry(head[0],&xyz)&&head[6]>=0&&head[6]*2<=head[7];
+ ok=fscanf(f,"%11s",magic)==1&&(!strcmp(magic,"MDGAME3")||!strcmp(magic,"MDGAME2"));
+ if(ok&&magic[6]=='3')heads=GAME_HEAD;
+ head[8]=head[9]=head[10]=0;                  /* 1.3 and before: the fixed board, its time is not known */
+ for(i=0;ok&&i<heads;i++){ok=fscanf(f,"%ld",&head[i])==1;if(ok)sum=GameSum(sum,head[i]);}
+ ok=ok&&head[0]>=1&&head[0]<=LEVEL_COUNT&&(head[1]==0||head[1]==1)&&head[2]>=0&&head[2]<=900-Group(head[0])*180&&head[3]>=0&&head[3]<=1000000&&head[4]>=0&&head[4]<=5&&head[7]==MahjongGeometry(head[0],&xyz)&&head[6]>=0&&head[6]*2<=head[7]&&head[8]>=0&&head[9]>=0&&head[9]<360000&&head[10]>=0&&head[10]<8;
  for(i=0;ok&&i<head[6];i++){ok=fscanf(f,"%d%d",&la[i],&lb[i])==2&&la[i]>=0&&la[i]<head[7]&&lb[i]>=0&&lb[i]<head[7]&&la[i]!=lb[i];if(ok)sum=GameSum(GameSum(sum,la[i]),lb[i]);}
  memset(faces,0,sizeof faces);
  for(i=0;ok&&i<head[7];i++){ok=fscanf(f,"%d%d",&type[i],&gone[i])==2&&type[i]>=0&&type[i]<34&&(gone[i]==0||gone[i]==1);if(ok){sum=GameSum(GameSum(sum,type[i]),gone[i]);if(!gone[i]){n++;faces[type[i]]++;}}}
@@ -346,8 +414,9 @@ static int LoadGame(int apply){
  if(!ok){Log("Saved game is damaged and is ignored");return 0;}
  resume_level=head[0];resume_tiles=n;
  if(!apply)return 1;
- if(!MahjongInitLevel(tiles,head[0]))return 0;
+ if(!MahjongLayout(tiles,head[0]))return 0;
  current_level=head[0];timed=head[1];elapsed=head[2];score=head[3];shuffles=head[4];shuffle_seed=head[5];undo_count=head[6];board_count=head[7];
+ deal_seed=head[8];PlayClock(head[9]);game_counted=head[10]&1;game_aided=head[10]>>1&1;game_measured=head[10]>>2&1;
  for(i=0;i<undo_count;i++){ua[i]=la[i];ub[i]=lb[i];}
  for(i=0;i<board_count;i++){tiles[i].type=type[i];tiles[i].removed=gone[i];}
  selected=-1;expired=finished=no_moves=0;game_saved=1;
@@ -355,7 +424,9 @@ static int LoadGame(int apply){
  Logf("Game resumed: level %d, %d tiles left\n",current_level,n);
  return 1;
 }
-static LONG pens[56];
+#define PENS 57
+#define PEN_BLACK 56
+static LONG pens[PENS];
 static UBYTE pixels[760*560];
 static int bgready=0;
 static int hint_a=-1,hint_b=-1;
@@ -433,7 +504,7 @@ static void Say(struct RastPort *rp,int x,int y,const char *s) {
 }
 static void Pen(struct RastPort *rp,int n) { SetAPen(rp,pens[n]<0?0:pens[n]); }
 static void Background(struct Window *w,struct RastPort *rp) {
-    SetAPen(rp,pens[48]); RectFill(rp,w->BorderLeft,w->BorderTop,w->Width-w->BorderRight-1,w->Height-w->BorderBottom-1);
+    Pen(rp,PEN_BLACK); RectFill(rp,w->BorderLeft,w->BorderTop,w->Width-w->BorderRight-1,w->Height-w->BorderBottom-1);
     if(rtg&&rgbscaled&&rgbrows>0){
         int base,y,rows;
         for(base=0;base<sh;base+=rgbrows){
@@ -456,7 +527,7 @@ static void BackgroundAroundMenu(struct Window *w){
 /* The parts of the window that the picture leaves free. */
 static void FillMargins(struct Window *w,struct RastPort *rp){
  int l=w->BorderLeft,t=w->BorderTop,r=w->Width-w->BorderRight,b=w->Height-w->BorderBottom;
- Pen(rp,48);
+ Pen(rp,PEN_BLACK);
  if(oy>t)RectFill(rp,l,t,r-1,oy-1);
  if(oy+sh<b)RectFill(rp,l,oy+sh,r-1,b-1);
  if(ox>l)RectFill(rp,l,oy,ox-1,oy+sh-1);
@@ -633,6 +704,7 @@ static void DrawSplash(struct Window *w){
  UBYTE *art=NULL,*buf=NULL; int base,rows,n,tw=sw,th=sh,tx=ox,ty=oy; ULONG bytes=0;
  ULONG s0,u0,s1,u1,s2,u2,load=0,scale=0,output=0; int native=0,ok=0;
  if(title_early||(aga&&AgaTitle(w))){title_early=0;Log("Splash: ready made");return;}
+ FillMargins(w,w->RPort);
  CurrentTime(&s0,&u0);
  if(rtg&&tw>0&&th>0&&tw<=16000)art=ReadAsset("PROGDIR:assets/title.rgb",1024UL*768*3);
  CurrentTime(&s1,&u1);load=(s1-s0)*1000000UL+u1-u0;
@@ -680,9 +752,9 @@ static void MenuWrite(struct RastPort *rp,UBYTE *p,int stride,int x,int y,int w,
 static void DropMenuEntry(int i){if(menu_cache[i].data){FreeMem(menu_cache[i].data,menu_cache[i].size);menu_cache_bytes-=menu_cache[i].size;menu_cache[i].data=NULL;}}
 static int MenuVictim(void){int i,v=-1;for(i=0;i<MENU_ENTRIES;i++)if(menu_cache[i].data&&strcmp(menu_cache[i].name,"panel.rgb")&&(v<0||menu_cache[i].stamp<menu_cache[v].stamp))v=i;return v;}
 
-static UBYTE *menu_font=NULL,*menu_panel=NULL;
+static UBYTE *menu_font=NULL,*menu_panel=NULL,*header_font=NULL;
 static int menu_hits,menu_misses,menu_scaled;
-static void FreeMenuCache(void){int i;WaitBlit();for(i=0;i<MENU_ENTRIES;i++)if(menu_cache[i].data){FreeMem(menu_cache[i].data,menu_cache[i].size);menu_cache[i].data=NULL;}menu_cache_bytes=0;last_menu=-1;if(menu_font){FreeMem(menu_font,GOLD_SIZE);menu_font=NULL;}if(menu_panel){FreeMem(menu_panel,465UL*445*3);menu_panel=NULL;}}
+static void FreeMenuCache(void){int i;WaitBlit();for(i=0;i<MENU_ENTRIES;i++)if(menu_cache[i].data){FreeMem(menu_cache[i].data,menu_cache[i].size);menu_cache[i].data=NULL;}menu_cache_bytes=0;last_menu=-1;if(menu_font){FreeMem(menu_font,GOLD_SIZE);menu_font=NULL;}if(menu_panel){FreeMem(menu_panel,465UL*445*3);menu_panel=NULL;}if(header_font){FreeMem(header_font,GOLD_SIZE);header_font=NULL;}}
 static UBYTE *MenuSource(const char *name,ULONG size,UBYTE **slot){UBYTE *p;if(*slot)return *slot;p=ReadAsset(name,size);if(p&&AvailMem(MEMF_FAST)>MENU_RESERVE)*slot=p;return p;}
 static int MenuArt(struct RastPort *rp,const char *name,int aw,int ah,int x,int y,int w,int h){
  UBYTE *art,*buf=NULL; int pw=sx(x+w)-sx(x),ph=sy(y+h)-sy(y),i,slot=-1,rows,base,ok=1; ULONG size,bytes; char path[100];
@@ -716,21 +788,24 @@ static int MenuArt(struct RastPort *rp,const char *name,int aw,int ah,int x,int 
 struct GoldColumn { ULONG cell; UBYTE n,blank; };  /* place in the lettering, width of the source area */
 /* The text on the plain panel: strength is the mean of the lettering mask over the source area of
  * one screen pixel, so that thin strokes survive. block holds the panel already. */
-static void GoldLetters(UBYTE *block,const UBYTE *font,const char *str,int n,int pw,int ph){
- static struct GoldColumn col[1024]; const struct GoldColumn *q; const UBYTE *cell; UBYTE *row; int xx,yy,k,c,gx,m,x,y,gy,rows,sum,alpha,v,g1,g2;
+/* colour: red, green and blue at the top, and how much green and blue lose per row of the mask. */
+static const UBYTE gold_ink[4]={255,235,140,1};
+#define LETTER_COLUMNS 2048
+static void Letters(UBYTE *block,int stride,const UBYTE *ink,const UBYTE *font,const char *str,int n,int pw,int ph){
+ static struct GoldColumn col[LETTER_COLUMNS]; const struct GoldColumn *q; const UBYTE *cell; UBYTE *row; int xx,yy,k,c,gx,m,x,y,gy,rows,sum,alpha,v,g0,g1,g2;
  for(xx=0;xx<pw;xx++){
   k=xx*n*24/pw;c=Glyph(str[k/24]);gx=k%24;m=(xx+1)*n*24/pw-k;if(m<1)m=1;if(gx+m>24)m=24-gx;
   col[xx].cell=(c/16*48)*384+(c%16)*24+gx;col[xx].n=m;col[xx].blank=!c;
  }
  for(yy=0;yy<ph;yy++){
-  gy=yy*48/ph;rows=(yy+1)*48/ph-gy;if(rows<1)rows=1;g1=235-gy;g2=140-gy;
-  for(xx=0,q=col,row=block+(ULONG)yy*pw*3;xx<pw;xx++,q++,row+=3){
+  gy=yy*48/ph;rows=(yy+1)*48/ph-gy;if(rows<1)rows=1;g0=ink[0];g1=ink[1]-gy*ink[3];g2=ink[2]-gy*ink[3];
+  for(xx=0,q=col,row=block+(ULONG)yy*stride;xx<pw;xx++,q++,row+=3){
    if(q->blank)continue;
    cell=font+(ULONG)gy*384+q->cell;m=q->n;sum=0;
    for(y=rows;y>0;y--,cell+=384)for(x=0;x<m;x++)sum+=cell[x];
    if(!sum||!(alpha=(UWORD)sum/(UWORD)(m*rows)))continue;
    c=255-alpha;
-   v=(UWORD)row[0]*(UWORD)c+(UWORD)255*(UWORD)alpha+127;row[0]=DIV255(v);
+   v=(UWORD)row[0]*(UWORD)c+(UWORD)g0*(UWORD)alpha+127;row[0]=DIV255(v);
    v=(UWORD)row[1]*(UWORD)c+(UWORD)g1*(UWORD)alpha+127;row[1]=DIV255(v);
    v=(UWORD)row[2]*(UWORD)c+(UWORD)g2*(UWORD)alpha+127;row[2]=DIV255(v);
   }
@@ -752,7 +827,7 @@ static void GoldSay(struct RastPort *rp,int x,int y,const char *str){
  panel=scaledpanel&&block&&pw<=1024?NULL:MenuSource("PROGDIR:assets/panel.rgb",465UL*445*3,&menu_panel);
  if(font&&block&&scaledpanel&&pw<=1024){
   for(yy=0;yy<ph;yy++)memcpy(block+(ULONG)yy*pw*3,scaledpanel+(ULONG)(sy(y-h)+yy-sy(58))*pstride+3*(sx(x)-sx(148)),pw*3);
-  GoldLetters(block,font,str,n,pw,ph);MenuWrite(rp,block,pw*3,sx(x),sy(y-h),pw,ph);
+  Letters(block,pw*3,gold_ink,font,str,n,pw,ph);MenuWrite(rp,block,pw*3,sx(x),sy(y-h),pw,ph);
  }else if(font&&panel&&row){for(yy=0;yy<ph;yy++){if(block)row=block+(ULONG)yy*pw*3;gy=yy*48/ph;gold[0]=255;gold[1]=235-gy;gold[2]=140-gy;for(xx=0;xx<pw;xx++){
  k=xx*n*24/pw;c=Glyph(str[k/24]);gx=k%24;alpha=GoldAlpha(font+(c/16*48)*384UL+(c%16)*24,gx,gx+(xx+1)*n*24/pw-k,gy,(yy+1)*48/ph);
  if(scaledpanel){UBYTE *bg=scaledpanel+(ULONG)(sy(y-h)+yy-sy(58))*pstride+3*(sx(x)+xx-sx(148));for(ch=0;ch<3;ch++)row[xx*3+ch]=(bg[ch]*(255-alpha)+gold[ch]*alpha+127)/255;continue;}
@@ -771,7 +846,8 @@ static const char *const button_text[][2]={
  {"NEXT LEVEL","NÄCHSTES LEVEL"},{"REPLAY LEVEL","LEVEL WIEDERHOLEN"},{"MAIN MENU","HAUPTMENÜ"},{"SCREEN MODE","BILDSCHIRMMODUS"},
  {"MUSIC: ON","MUSIK: AN"},{"MUSIC: OFF","MUSIK: AUS"},{"SOUND: ON","EFFEKTE: AN"},{"SOUND: OFF","EFFEKTE: AUS"},
  {"KOI POND","KOI-TEICH"},{"RIVER VALLEY","FLUSSTAL"},{"STONE GARDEN","STEINGARTEN"},{"OLD SHRINE","ALTER SCHREIN"},{"FOX PRIESTESS","FUCHSPRIESTERIN"},
- {"CONTINUE","FORTSETZEN"},{"CHOOSE LEVEL","LEVEL WÄHLEN"},{"LANGUAGE: ENGLISH","SPRACHE: DEUTSCH"},{"LIGHT JADE","HELLE JADE"},{"DARK JADE","DUNKLE JADE"},{"GOLDEN DRAGON","GOLDDRACHE"}};
+ {"CONTINUE","FORTSETZEN"},{"CHOOSE LEVEL","LEVEL WÄHLEN"},{"LANGUAGE: ENGLISH","SPRACHE: DEUTSCH"},{"LIGHT JADE","HELLE JADE"},{"DARK JADE","DUNKLE JADE"},{"GOLDEN DRAGON","GOLDDRACHE"},
+ {"STATISTICS","STATISTIK"},{"LEVEL 1","LEVEL 1"},{"LEVEL 71","LEVEL 71"},{"LEVEL 141","LEVEL 141"}};
 #define BUTTONS ((int)(sizeof button_text/sizeof button_text[0]))
 /* label is the English text; ph is the height of the picture where it differs from 2*h. */
 static void MenuButtonAs(struct RastPort *rp,int x,int y,int w,int h,int ph,const char *label){
@@ -805,6 +881,7 @@ static void AudioButtons(struct RastPort *rp){
 #define MENU_CONTINUE 141
 #define MENU_LEVELS 142
 #define MENU_LANGUAGE 140
+#define MENU_STATS 148
 static int MainEntry(int i,const char **name,int *code,int *y,int *h){
  static const char *const names[]={"CONTINUE","PLAY","CHOOSE LEVEL","OPTIONS","HIGHSCORES","HELP","CREDITS","EXIT"};
  static const int codes[]={MENU_CONTINUE,128,MENU_LEVELS,129,130,131,132,133};
@@ -824,7 +901,7 @@ static int MainEntry(int i,const char **name,int *code,int *y,int *h){
 #define CHOOSE_CELL 150
 static int choose_group=0,choose_page=0;
 static int ChoosePages(void){return (group_count[choose_group]+CHOOSE_CELLS-1)/CHOOSE_CELLS;}
-static void ChooseCurrent(void){choose_group=Group(current_level);choose_page=(current_level-group_first[choose_group])/CHOOSE_CELLS;}
+static void ChooseCurrent(void){choose_group=timed?Group(current_level):ALL_LEVELS;choose_page=(current_level-group_first[choose_group])/CHOOSE_CELLS;}
 static void ChooseTurn(int d){int n=ChoosePages();choose_page=(choose_page+d+n)%n;}
 /* Level shown in a cell, 0 if the cell is empty. */
 static int ChooseLevel(int cell){int i=choose_page*CHOOSE_CELLS+cell;return i<group_count[choose_group]?group_first[choose_group]+i:0;}
@@ -867,8 +944,8 @@ static void LevelPicture(struct RastPort *rp,int level,int x,int y,int w,int h){
 static const char *GroupName(int g){return g==0?T("EASY","LEICHT"):g==1?T("MEDIUM","MITTEL"):T("HARD","SCHWER");}
 static void GoldCenter(struct RastPort *,int,const char *);
 static void DrawChooser(struct RastPort *rp){
- static const char *const tab[]={"EASY","MEDIUM","HARD"}; char line[48]; int i,j,x,y,l;
- for(i=0;i<3;i++)MenuButtonAs(rp,180+i*137,96,125,36,80,tab[i]);
+ static const char *const tab[2][3]={{"LEVEL 1","LEVEL 71","LEVEL 141"},{"EASY","MEDIUM","HARD"}}; char line[48]; int i,j,x,y,l;
+ for(i=0;i<3;i++)MenuButtonAs(rp,180+i*137,96,125,36,80,tab[choose_group!=ALL_LEVELS][i]);
  for(j=0;j<CHOOSE_ROWS;j++){
   line[0]=0;
   for(i=0;i<CHOOSE_COLS;i++){
@@ -879,10 +956,33 @@ static void DrawChooser(struct RastPort *rp){
   if(line[0])GoldSay(rp,183,224+j*86,line);
  }
  MenuButtonAs(rp,180,403,125,40,90,"PREVIOUS");MenuButtonAs(rp,454,403,125,40,90,"NEXT");
- sprintf(line,"%s %d/%d",GroupName(choose_group),choose_page+1,ChoosePages());GoldCenter(rp,433,line);
+ sprintf(line,"%s %d/%d",choose_group==ALL_LEVELS?T("PAGE","SEITE"):GroupName(choose_group),choose_page+1,ChoosePages());GoldCenter(rp,433,line);
 }
 /* Panel, buttons and headings share the centre line x=380. */
 static void GoldCenter(struct RastPort *rp,int y,const char *str){GoldSay(rp,380-5*(int)strlen(str),y,str);}
+/* All levels and the one played last. */
+static void StatTime(char *out,unsigned long games,unsigned long sec){if(!games)strcpy(out,"-");else if(sec<3600)sprintf(out,"%lu:%02lu",sec/60,sec%60);else sprintf(out,"%lu:%02lu:%02lu",sec/3600,sec/60%60,sec%60);}
+static void DrawStats(struct RastPort *rp){
+ struct LevelStat all,*s; char line[64],value[6][2][16]; int i,k;
+ const char *name[6]={T("GAMES PLAYED","GESPIELT"),T("SOLVED","GELÖST"),T("SOLVED IN %","GELÖST IN %"),T("WITHOUT HELP","OHNE HILFE"),T("BEST TIME","BESTE ZEIT"),T("AVERAGE TIME","IM SCHNITT")};
+ memset(&all,0,sizeof all);
+ for(i=0;i<LEVEL_COUNT;i++){
+  s=&stats[i];all.played+=s->played;all.solved+=s->solved;all.unaided+=s->unaided;all.total+=s->total;
+  if(s->measured&&(!all.measured||s->best<all.best))all.best=s->best;
+  all.measured+=s->measured;
+ }
+ for(k=0;k<2;k++){
+  s=k?&stats[current_level-1]:&all;
+  sprintf(value[0][k],"%lu",s->played);sprintf(value[1][k],"%lu",s->solved);
+  if(s->played)sprintf(value[2][k],"%lu",(s->solved*100+s->played/2)/s->played);else strcpy(value[2][k],"-");
+  sprintf(value[3][k],"%lu",s->unaided);StatTime(value[4][k],s->measured,s->best);StatTime(value[5][k],s->measured,s->measured?s->total/s->measured:0);
+ }
+ GoldCenter(rp,112,T("STATISTICS","STATISTIK"));
+ sprintf(line,"%-14s%10s   LEVEL %03d","",T("ALL LEVELS","ALLE LEVEL"),current_level);GoldSay(rp,200,152,line);
+ for(i=0;i<6;i++){sprintf(line,"%-14.14s%10.15s%12.15s",name[i],value[i][0],value[i][1]);GoldSay(rp,200,188+i*32,line);}
+ sprintf(line,T("SOLVED IN A ROW: %lu   LONGEST: %lu","IN FOLGE GELÖST: %lu   REKORD: %lu"),streak,longest);GoldCenter(rp,396,line);
+ GoldCenter(rp,428,T("WITHOUT HELP: NO HINT, NO SHUFFLE","OHNE HILFE: OHNE TIPP UND MISCHEN"));
+}
 /* Fixed lengths: a new text covers the old one. */
 static const char *ModeText(void){return timed?T("MODE: TIMED","MODUS: AUF ZEIT "):T("MODE: RELAX","MODUS: ENTSPANNT");}
 static void DrawTitleContent(struct Window *w,int full){
@@ -912,6 +1012,8 @@ static void DrawTitleContent(struct Window *w,int full){
   if(aga)strcpy(line,T("RESOLUTION: 640 X 512 X 8 - AGA","AUFLÖSUNG: 640 X 512 X 8 - AGA"));else if(pref_mode==INVALID_ID)strcpy(line,T("RESOLUTION: AS DESKTOP","AUFLÖSUNG: WIE WORKBENCH"));else sprintf(line,T("RESOLUTION: %lu X %lu X %lu","AUFLÖSUNG: %lu X %lu X %lu"),pref_mw,pref_mh,pref_md);
   GoldCenter(rp,378,line);MenuButton(rp,200,392,175,40,"GAME SETTINGS");MenuButton(rp,385,392,175,40,"LANGUAGE: ENGLISH");}
  if(menu_page==3){GoldCenter(rp,130,T("HIGHSCORES","BESTENLISTE"));for(i=0;i<3;i++){int j,top=group_first[i]-1,end=top+group_count[i];for(j=top+1;j<end;j++)if(best[j]>best[top])top=j;sprintf(line,"%s: %lu (LEVEL %03d)",GroupName(i),best[top],top+1);GoldSay(rp,245,180+i*55,line);}}
+ if(menu_page==9)DrawStats(rp);
+ if(menu_page==3)MenuButton(rp,230,385,300,45,"STATISTICS");
  if(menu_page==4){
   GoldCenter(rp,130,T("HELP","HILFE"));
   GoldSay(rp,225,180,T("REMOVE TWO MATCHING FREE TILES.","ZWEI GLEICHE FREIE STEINE ABRÄUMEN."));
@@ -924,7 +1026,7 @@ static void DrawTitleContent(struct Window *w,int full){
  }
  if(menu_page==5){
   GoldCenter(rp,130,T("CREDITS","MITWIRKENDE"));GoldCenter(rp,180,"MAHJONG DELUXE - AMIGA EDITION");GoldCenter(rp,220,"CODE: GPL-3.0-OR-LATER");
-  GoldCenter(rp,260,T("ORIGINAL ART: CC BY-SA 4.0","GRAFIK: CC BY-SA 4.0"));GoldCenter(rp,320,"VERSION 1.3");
+  GoldCenter(rp,260,T("ORIGINAL ART: CC BY-SA 4.0","GRAFIK: CC BY-SA 4.0"));GoldCenter(rp,320,"VERSION 1.4 BETA");
   GoldCenter(rp,380,T("SOUND PLAYER: PFPLAYER BY FOXMAN","SOUNDPLAYER: PFPLAYER VON FOXMAN"));
  }
  if(menu_page==6){GoldCenter(rp,160,T("QUIT MAHJONG DELUXE?","MAHJONG DELUXE BEENDEN?"));MenuButton(rp,230,230,300,45,"YES - EXIT");}
@@ -953,6 +1055,7 @@ static int MenuHit(int x,int y){
   if(y>=403&&y<443){if(x>=180&&x<305)return CHOOSE_PREV;if(x>=454&&x<579)return CHOOSE_NEXT;}
   for(i=0;i<CHOOSE_CELLS;i++){ChooseBox(i,&cx,&cy);if(x>=cx&&x<cx+96&&y>=cy&&y<cy+84&&ChooseLevel(i))return CHOOSE_CELL+i;}
  }
+ if(menu_page==3&&x>=230&&x<530&&y>=385&&y<430)return MENU_STATS;
  if(menu_page!=1){if(x>=230&&x<530&&y>=450&&y<485)return 134;if(menu_page==2&&x>=200&&x<560){if(y>=113&&y<256)return x<375?'g':x>=385?'b':0;if(y>=264&&y<304)return x<375?'j':x>=385?'k':0;if(y>=312&&y<352&&(!aga||CyberGfxBase))return x<375?'f':x>=385?'m':0;if(y>=392&&y<432)return x<375?136:x>=385?MENU_LANGUAGE:0;}if(menu_page==6&&x>=230&&x<530&&y>=230&&y<275)return 135;return 0;}
  if(x>=230&&x<530&&y>=450&&y<485)return 134;
  if(y>=230&&y<275){if(x>=180&&x<370)return 'a';if(x>=390&&x<579)return 'b';}
@@ -1016,35 +1119,77 @@ static int HudEnd(struct RastPort *rp,int x,int y){int pw=sx(x+hud_w)-sx(x),ph=s
 static char hud_shown[2][100];
 static int HudSame(int i,const char *line){if(!strcmp(hud_shown[i],line))return 1;strcpy(hud_shown[i],line);return 0;}
 static void HudForget(void){hud_shown[0][0]=hud_shown[1][0]=0;}
-/* The buttons at the right end of the header: label, left edge (760 x 560 coordinates) and width. */
+/* The buttons at the right end of the header: label, left edge (760 x 560 coordinates) and width.
+ * They are part of the pictures of tools/hud_art.py, which has the same numbers. */
 #define HUD_BUTTONS 4
+#define HUD_Y 8                                /* two lines of this height from here on */
+#define HUD_H 46
 static const char *HudButton(int i,int *x,int *w){
  const char *labels[]={T("H HINT","H TIPP"),T("U UNDO","U ZURÜCK"),T("S SHUFFLE","S MISCHEN"),T("ESC MENU","ESC MENÜ")};
  int j;
- *x=747;
- for(j=HUD_BUTTONS-1;j>=i;j--){*w=9*(int)strlen(labels[j])+14;*x-=*w+(j<HUD_BUTTONS-1?3:0);}
+ *x=740;
+ for(j=HUD_BUTTONS-1;j>=i;j--){*w=9*(int)strlen(labels[j])+13;*x-=*w+(j<HUD_BUTTONS-1?5:0);}
  return labels[i];
 }
-static void HudLine(struct RastPort *rp,int i,const char *line){
- int y=i?61:22,b,x,w; const char *t;
- if(HudSame(i,line))return;
- if(rtg&&HudBegin(744,39)){
-  HudText(16,10,line,10);
-  if(!i)for(b=0;b<HUD_BUTTONS;b++){t=HudButton(b,&x,&w);HudBox(x-8,6,w,27,1);HudText(x-1,11,t,9);}
+/* Texts in one line of the header, every letter 9 wide. */
+struct HudWord { int x; const char *text; };
+static int ArtCached(const char *name,int pw,int ph){int i;for(i=0;i<MENU_ENTRIES;i++)if(menu_cache[i].data&&menu_cache[i].w==pw&&menu_cache[i].h==ph&&!strcmp(menu_cache[i].name,name))return 1;return 0;}
+/* One line: the picture, kept in its size on screen, and the texts on it. 0 without the memory to
+ * keep it, since reading it from disk for every move would take too long. */
+static int HudPicture(struct RastPort *rp,int y,const char *name,const struct HudWord *word,int words){
+ static const UBYTE light[4]={255,246,216,1},dark[4]={16,6,10,0};
+ int pw,ph,ok,k,n,x0,x1,y0,y1,d,stride; ULONG size; UBYTE *buf;
+ if(!rtg||menu_comp)return 0;
+ mcx=sx(8);mcy=sy(y);mcw=pw=sx(752)-mcx;mch=ph=sy(y+HUD_H)-mcy;if(pw<=0||ph<=0||pw>16000)return 0;
+ size=(ULONG)pw*ph*3;stride=pw*3;
+ if(!ArtCached(name,pw,ph)&&AvailMem(MEMF_FAST)<2*size+MENU_RESERVE+GOLD_SIZE+1488UL*92*3)return 0;
+ if(!MenuSource("PROGDIR:assets/hudfont.mask",GOLD_SIZE,&header_font)||!header_font)return 0;
+ if(!(buf=AllocMem(size,MEMF_FAST|MEMF_PUBLIC)))return 0;
+ menu_comp=buf;mcfailed=0;ok=MenuArt(rp,name,1488,92,8,y,744,HUD_H)&&!mcfailed;menu_comp=NULL;
+ if(ok){
+  d=sh/560;if(d<1)d=1;
+  for(k=0;k<words;k++)if((n=strlen(word[k].text))){
+   x0=sx(word[k].x)-mcx;x1=sx(word[k].x+9*n)-mcx;y0=sy(y+13)-mcy;y1=sy(y+33)-mcy;
+   if(x0<0||x1+d>pw||y1+d>ph||x1-x0>LETTER_COLUMNS||x1<=x0)continue;
+   Letters(buf+((ULONG)(y0+d)*pw+x0+d)*3,stride,dark,header_font,word[k].text,n,x1-x0,y1-y0);
+   Letters(buf+((ULONG)y0*pw+x0)*3,stride,light,header_font,word[k].text,n,x1-x0,y1-y0);
+  }
+  RGBWrite(rp,buf,stride,mcx,mcy,pw,ph);WaitBlit();
+ }
+ FreeMem(buf,size);return ok;
+}
+/* The same with little memory: marble and plain letters only. */
+static void HudPlain(struct RastPort *rp,int y,const struct HudWord *word,int words,int buttons){
+ int b,k,x,w; const char *t;
+ if(rtg&&HudBegin(744,HUD_H)){
+  for(k=0;k<words;k++)HudText(word[k].x-8,15,word[k].text,9);
+  for(b=0;b<buttons;b++){t=HudButton(b,&x,&w);HudBox(x-8,7,w,33,1);HudText(x-1,15,t,9);}
   if(HudEnd(rp,8,y))return;
  }
- Pen(rp,48);Fill(rp,8,y,751,y+38);Pen(rp,50);Say(rp,24,y+24,line);
- if(!i)for(b=0;b<HUD_BUTTONS;b++){t=HudButton(b,&x,&w);Button(rp,x,y+6,w,27,t,0);}
+ Pen(rp,48);Fill(rp,8,y,751,y+HUD_H-1);
+ for(k=0;k<words;k++){Pen(rp,50);Say(rp,word[k].x,y+28,word[k].text);}
+ for(b=0;b<buttons;b++){t=HudButton(b,&x,&w);Button(rp,x,y+7,w,33,t,0);}
 }
 static int level_failed=0;
-static void DrawHeader(struct RastPort *rp){char line[100];LevelInfo info;MahjongGetLevelInfo(current_level,&info);sprintf(line,T("LEVEL %03d   %s   PAIRS LEFT: %d","LEVEL %03d   %s   NOCH %d PAARE"),current_level,GroupName(info.difficulty),MahjongRemaining(tiles)/2);HudLine(rp,0,line);}
+static void DrawHeader(struct RastPort *rp){
+ char level[16],pairs[32],all[100],name[16]; const char *group=GroupName(Group(current_level)); struct HudWord word[3];
+ sprintf(level,"LEVEL %03d",current_level);sprintf(pairs,T("PAIRS LEFT: %d","NOCH %d PAARE"),MahjongRemaining(tiles)/2);
+ sprintf(all,"%s %s %s",level,pairs,timed?group:"");if(HudSame(0,all))return;
+ word[0].x=26;word[0].text=level;
+ word[1].x=timed?231:146;word[1].text=pairs;
+ word[2].x=146+(76-9*(int)strlen(group))/2;word[2].text=group;
+ sprintf(name,"hud%c%c.rgb",german?'d':'b',timed?'t':'r');
+ if(!HudPicture(rp,HUD_Y,name,word,timed?3:2))HudPlain(rp,HUD_Y,word,timed?3:2,HUD_BUTTONS);
+}
 static void DrawMode(struct RastPort *rp){
- char line[100];
+ char line[100]; struct HudWord word;
  if(level_failed)strcpy(line,T("LEVEL GENERATION FAILED - PLEASE REPORT THIS","LEVEL NICHT ERZEUGT - BITTE MELDEN"));
- else if(expired)sprintf(line,T("TIME UP - R: RESTART     SCORE: %lu","ZEIT UM - R: NEU STARTEN     PUNKTE: %lu"),score);
- else if(timed)sprintf(line,T("TIME: %lu:%02lu     SCORE: %lu     SHUFFLE: %d/5","ZEIT: %lu:%02lu     PUNKTE: %lu     MISCHEN: %d/5"),elapsed/60,elapsed%60,score,5-shuffles);
+ else if(expired)sprintf(line,T("TIME UP - R: RESTART   SCORE: %lu","ZEIT UM - R: NEU STARTEN   PUNKTE: %lu"),score);
+ else if(timed)sprintf(line,T("TIME: %2lu:%02lu   SCORE: %lu   SHUFFLE: %d/5","ZEIT: %2lu:%02lu   PUNKTE: %lu   MISCHEN: %d/5"),elapsed/60,elapsed%60,score,5-shuffles);
  else strcpy(line,T("RELAX MODE - NO TIME OR SCORE","ENTSPANNT - OHNE ZEIT UND PUNKTE"));
- HudLine(rp,1,line);
+ if(HudSame(1,line))return;
+ word.x=380-9*(int)strlen(line)/2;word.text=line;
+ if(!HudPicture(rp,HUD_Y+HUD_H,"hud2.rgb",&word,1))HudPlain(rp,HUD_Y+HUD_H,&word,1,0);
 }
 static void DrawClock(struct Window *w){DrawMode(w->RPort);}
 static void HudCenter(int x,int w,int y,const char *t){HudText(x+(w-10*(int)strlen(t))/2,y,t,10);}
@@ -1292,16 +1437,22 @@ static void ShuffleBoard(struct Window *w){
     shuffle_seed=shuffle_seed*1103515245UL+12345UL;
     if(MahjongShuffle(tiles,shuffle_seed)){
         if(timed){shuffles++;score=score>=50?score-50:0;}
-        undo_count=0; selected=hint_a=hint_b=-1;
+        undo_count=0; selected=hint_a=hint_b=-1; game_aided=1;
         SoundPlay(SND_SHUFFLE);
     }else SoundPlay(SND_UNMATCH);
     CheckMoves(); DrawBoard(w);
 }
-static void StartLevel(void)
+/* With again the tiles lie as at the start of the last game, otherwise they are dealt anew. */
+static void StartLevel(int again)
 {
-    ULONG us; game_saved=0; selected=-1; hint_a=hint_b=-1; undo_count=0; expired=finished=no_moves=0; score=0; elapsed=0; shuffles=0;
-    if(timed) { CurrentTime(&started,&us); elapsed=TimeLimit(); }
-    level_failed=!MahjongInitLevel(tiles,current_level);
+    ULONG us,us2; game_saved=0; selected=-1; hint_a=hint_b=-1; undo_count=0; expired=finished=no_moves=0; score=0; elapsed=0; shuffles=0;
+    if(timed) elapsed=TimeLimit();
+    if(!again){ULONG s,u;CurrentTime(&s,&u);deal_seed=(deal_seed*69069UL+s*1000003UL+u+1)&0x7fffffffUL;if(!deal_seed)deal_seed=1;}
+    CurrentTime(&us,&us2);
+    level_failed=!MahjongDeal(tiles,current_level,deal_seed);
+    Logf("Level %d dealt: seed %lu, %lu us\n",current_level,deal_seed,Since(us,us2));
+    game_counted=game_aided=0;game_measured=1;PlayClock(0);
+    if(timed) CurrentTime(&started,&us);
     if(!level_failed){board_count=MahjongRemaining(tiles);BoardLayout();CheckMoves();}
 }
 /* From the menu to the board: a new game or, with resume, the saved one. */
@@ -1309,11 +1460,11 @@ static void EnterBoard(struct Window *w,int resume){
  if(resume){
   if(!LoadGame(1)){last_menu=-1;DrawTitle(w);return;}
   level_failed=0;hint_a=hint_b=-1;BoardLayout();CheckMoves();
- }else StartLevel();
+ }else StartLevel(0);
  SavePrefs(w);screen_mode=1;last_menu=-1;DrawBoard(w);
 }
 #define WIN_IDCMP (IDCMP_CLOSEWINDOW|IDCMP_MOUSEBUTTONS|IDCMP_VANILLAKEY|IDCMP_INTUITICKS|IDCMP_REFRESHWINDOW|IDCMP_NEWSIZE)
-static const unsigned char extra_colour[24]={15,24,20,110,100,75,238,224,184,255,255,240,30,85,55,255,205,80,155,35,30,35,30,25};
+static const unsigned char extra_colour[27]={15,24,20,110,100,75,238,224,184,255,255,240,30,85,55,255,205,80,155,35,30,35,30,25,0,0,0};
 /* Palette 0 belongs to the title screen, n+1 to background n. The screen is black while it changes. */
 static int AgaPalette(struct Window *w,int n){
  static ULONG table[1+768+1]; int i;
@@ -1323,16 +1474,16 @@ static int AgaPalette(struct Window *w,int n){
  SetAPen(w->RPort,0);RectFill(w->RPort,0,0,w->Width-1,w->Height-1);
  table[0]=256UL<<16;for(i=0;i<768;i++)table[i+1]=aga_colour[i]*0x01010101UL;table[769]=0;
  LoadRGB32(&w->WScreen->ViewPort,table);
- for(i=0;i<56;i++){const unsigned char *c=i<48?palette+3*i:extra_colour+3*(i-48);pens[i]=AgaPen(c[0],c[1],c[2]);}
+ for(i=0;i<PENS;i++){const unsigned char *c=i<48?palette+3*i:extra_colour+3*(i-48);pens[i]=AgaPen(c[0],c[1],c[2]);}
  last_menu=-1;aga_palette=n;
  return 1;
 }
-static void FreePens(struct Window *w){int i;for(i=0;i<56;i++){if(pens[i]>=0&&!aga)ReleasePen(w->WScreen->ViewPort.ColorMap,pens[i]);pens[i]=-1;}bgready=0;}
+static void FreePens(struct Window *w){int i;for(i=0;i<PENS;i++){if(pens[i]>=0&&!aga)ReleasePen(w->WScreen->ViewPort.ColorMap,pens[i]);pens[i]=-1;}bgready=0;}
 static int RtgWindow(struct Window *w){return CyberGfxBase&&GetBitMapAttr(w->RPort->BitMap,BMA_DEPTH)>8;}
 /* Pens and pixel depth belong to a screen: call whenever the window's screen changes. */
 static void AttachDisplay(struct Window *w){
  int i; struct ColorMap *cm=w->WScreen->ViewPort.ColorMap;
- if(!aga)for(i=0;i<56;i++){const unsigned char *c=i<48?palette+3*i:extra_colour+3*(i-48);pens[i]=ObtainBestPenA(cm,c[0]*0x01010101UL,c[1]*0x01010101UL,c[2]*0x01010101UL,NULL);}
+ if(!aga)for(i=0;i<PENS;i++){const unsigned char *c=i<48?palette+3*i:extra_colour+3*(i-48);pens[i]=ObtainBestPenA(cm,c[0]*0x01010101UL,c[1]*0x01010101UL,c[2]*0x01010101UL,NULL);}
  bgready=0;
  rtg=aga||RtgWindow(w); /* rtg: the pictures can be shown */
  if(rtg&&!rgb){rgb=AllocMem(BACKGROUND_SIZE,MEMF_PUBLIC);if(rgb&&!LoadBackground(background)){FreeMem(rgb,BACKGROUND_SIZE);rgb=NULL;}LoadAtlases();}
@@ -1411,7 +1562,7 @@ static struct Window *OpenNormal(int x,int y,int wd,int ht){
  if(ht>pub->Height)ht=pub->Height;
  if(x+wd>pub->Width)x=pub->Width-wd;
  if(y+ht>pub->Height)y=pub->Height-ht;
- w=OpenWindowTags(NULL,WA_PubScreen,(ULONG)pub,WA_Left,x,WA_Top,y,WA_Width,wd,WA_Height,ht,WA_Title,(ULONG)"Mahjong Deluxe 1.3 GCC",WA_SizeGadget,TRUE,WA_MinWidth,640,WA_MinHeight,480,WA_MaxWidth,0xffffUL,WA_MaxHeight,0xffffUL,WA_SizeBBottom,TRUE,WA_DragBar,TRUE,WA_DepthGadget,TRUE,WA_CloseGadget,TRUE,WA_Activate,TRUE,WA_SimpleRefresh,TRUE,WA_IDCMP,WIN_IDCMP,TAG_END);
+ w=OpenWindowTags(NULL,WA_PubScreen,(ULONG)pub,WA_Left,x,WA_Top,y,WA_Width,wd,WA_Height,ht,WA_Title,(ULONG)"Mahjong Deluxe 1.4 beta GCC",WA_SizeGadget,TRUE,WA_MinWidth,640,WA_MinHeight,480,WA_MaxWidth,0xffffUL,WA_MaxHeight,0xffffUL,WA_SizeBBottom,TRUE,WA_DragBar,TRUE,WA_DepthGadget,TRUE,WA_CloseGadget,TRUE,WA_Activate,TRUE,WA_SimpleRefresh,TRUE,WA_IDCMP,WIN_IDCMP,TAG_END);
  UnlockPubScreen(NULL,pub);
  return w;
 }
@@ -1488,12 +1639,12 @@ int main(int argc,char **argv)
     struct Window *win;
     struct IntuiMessage *msg;
     BOOL running=TRUE;
-    LogOpen(); Log("1.3 GCC: main entered"); TestScale();
+    LogOpen(); Log("1.4 beta GCC: main entered"); TestScale();
     Log("Opening intuition.library...");
     if(!(IntuitionBase=(struct IntuitionBase *)OpenLibrary("intuition.library",36))) { Log("ERROR intuition.library"); LogClose(); return 10; }
     Log("intuition OK; opening graphics.library...");
     if(!(GfxBase=(struct GfxBase *)OpenLibrary("graphics.library",40))) { Log("ERROR graphics.library"); CloseLibrary((struct Library *)IntuitionBase); LogClose(); return 11; }
-    SystemLanguage(); LoadPrefs(); LoadGame(0);
+    SystemLanguage(); LoadPrefs();LoadStats(); LoadGame(0);
     CyberGfxBase=OpenLibrary("cybergraphics.library",41);
     Log("graphics OK; opening resizable window...");
     restore_x=pref_x;restore_y=pref_y;restore_w=pref_w;restore_h=pref_h;
@@ -1501,12 +1652,12 @@ int main(int argc,char **argv)
     win=NULL;
     if(aga_forced&&(win=OpenAga(&own_screen))!=NULL)aga=1;
     if(!win) win=OpenWindowTags(NULL,WA_Left,pref_x,WA_Top,pref_y,WA_Width,pref_w,WA_Height,pref_h,
-        WA_Title,"Mahjong Deluxe 1.3 GCC",WA_SizeGadget,TRUE,WA_MinWidth,640,WA_MinHeight,480,WA_MaxWidth,0xffffUL,WA_MaxHeight,0xffffUL,WA_SizeBBottom,TRUE,WA_SimpleRefresh,TRUE,WA_DragBar,TRUE,
+        WA_Title,"Mahjong Deluxe 1.4 beta GCC",WA_SizeGadget,TRUE,WA_MinWidth,640,WA_MinHeight,480,WA_MaxWidth,0xffffUL,WA_MaxHeight,0xffffUL,WA_SizeBBottom,TRUE,WA_SimpleRefresh,TRUE,WA_DragBar,TRUE,
         WA_DepthGadget,TRUE,WA_CloseGadget,TRUE,WA_Activate,TRUE,
         WA_IDCMP,IDCMP_CLOSEWINDOW|IDCMP_MOUSEBUTTONS|IDCMP_VANILLAKEY|IDCMP_INTUITICKS|IDCMP_REFRESHWINDOW|IDCMP_NEWSIZE,TAG_END);
-    if(!win) win=OpenWindowTags(NULL,WA_Left,20,WA_Top,10,WA_Width,WIN_W,WA_Height,WIN_H,WA_Title,"Mahjong Deluxe 1.3 GCC",WA_SizeGadget,TRUE,WA_MinWidth,640,WA_MinHeight,480,WA_MaxWidth,0xffffUL,WA_MaxHeight,0xffffUL,WA_SizeBBottom,TRUE,WA_SimpleRefresh,TRUE,WA_DragBar,TRUE,WA_DepthGadget,TRUE,WA_CloseGadget,TRUE,WA_Activate,TRUE,WA_IDCMP,IDCMP_CLOSEWINDOW|IDCMP_MOUSEBUTTONS|IDCMP_VANILLAKEY|IDCMP_INTUITICKS|IDCMP_REFRESHWINDOW|IDCMP_NEWSIZE,TAG_END);
+    if(!win) win=OpenWindowTags(NULL,WA_Left,20,WA_Top,10,WA_Width,WIN_W,WA_Height,WIN_H,WA_Title,"Mahjong Deluxe 1.4 beta GCC",WA_SizeGadget,TRUE,WA_MinWidth,640,WA_MinHeight,480,WA_MaxWidth,0xffffUL,WA_MaxHeight,0xffffUL,WA_SizeBBottom,TRUE,WA_SimpleRefresh,TRUE,WA_DragBar,TRUE,WA_DepthGadget,TRUE,WA_CloseGadget,TRUE,WA_Activate,TRUE,WA_IDCMP,IDCMP_CLOSEWINDOW|IDCMP_MOUSEBUTTONS|IDCMP_VANILLAKEY|IDCMP_INTUITICKS|IDCMP_REFRESHWINDOW|IDCMP_NEWSIZE,TAG_END);
     if(!win) { Log("Resizable window failed; trying fixed window...");
-        win=OpenWindowTags(NULL,WA_Left,20,WA_Top,10,WA_Width,WIN_W,WA_Height,WIN_H,WA_Title,"Mahjong 1.3 GCC fallback",WA_SizeGadget,FALSE,WA_DragBar,TRUE,WA_DepthGadget,TRUE,WA_CloseGadget,TRUE,WA_Activate,TRUE,WA_IDCMP,IDCMP_CLOSEWINDOW|IDCMP_MOUSEBUTTONS|IDCMP_VANILLAKEY|IDCMP_INTUITICKS|IDCMP_REFRESHWINDOW,TAG_END); }
+        win=OpenWindowTags(NULL,WA_Left,20,WA_Top,10,WA_Width,WIN_W,WA_Height,WIN_H,WA_Title,"Mahjong 1.4 beta GCC fallback",WA_SizeGadget,FALSE,WA_DragBar,TRUE,WA_DepthGadget,TRUE,WA_CloseGadget,TRUE,WA_Activate,TRUE,WA_IDCMP,IDCMP_CLOSEWINDOW|IDCMP_MOUSEBUTTONS|IDCMP_VANILLAKEY|IDCMP_INTUITICKS|IDCMP_REFRESHWINDOW,TAG_END); }
     if(!win&&(win=OpenAga(&own_screen))!=NULL)aga=1;
     if(!win) { Log("ERROR both window attempts failed"); if(CyberGfxBase)CloseLibrary(CyberGfxBase); CloseLibrary((struct Library *)GfxBase); CloseLibrary((struct Library *)IntuitionBase); LogClose(); return 12; }
     if(pref_full&&!aga){struct Window *nw;struct Screen *scr;restore_x=win->LeftEdge;restore_y=win->TopEdge;restore_w=win->Width;restore_h=win->Height;
@@ -1534,13 +1685,13 @@ int main(int argc,char **argv)
             ReplyMsg((struct Message *)msg);
             if(splash&&(cls==IDCMP_VANILLAKEY||(cls==IDCMP_MOUSEBUTTONS&&code==SELECTDOWN))){splash=0;if(aga)AgaPalette(win,background+1);SoundPlay(SND_BUTTON);DrawTitle(win);continue;}
             if(cls==IDCMP_MOUSEBUTTONS && code==SELECTDOWN && !screen_mode && sw>0 && sh>0){code=MenuHit((long)(mx-ox)*760/sw,(long)(my-oy)*560/sh); if(code){cls=IDCMP_VANILLAKEY;if(code!='k')SoundPlay(SND_BUTTON);}}
-            if(cls==IDCMP_MOUSEBUTTONS && code==SELECTDOWN && screen_mode && my>=sy(28)&&my<sy(55)){
+            if(cls==IDCMP_MOUSEBUTTONS && code==SELECTDOWN && screen_mode && my>=sy(14)&&my<sy(50)){
                 int bi,bx,bw;for(bi=0;bi<HUD_BUTTONS;bi++){HudButton(bi,&bx,&bw);if(mx>=sx(bx)&&mx<sx(bx+bw)){code=bi==0?'h':bi==1?'u':bi==2?'s':27;cls=IDCMP_VANILLAKEY;if(bi!=2)SoundPlay(SND_BUTTON);break;}}
             }
             if(cls==IDCMP_CLOSEWINDOW) { running=FALSE; break; }
             else if(cls==IDCMP_NEWSIZE) { if(maximized)Log("Fullscreen IDCMP_NEWSIZE"); Layout(win); if(screen_mode) DrawBoard(win); else DrawTitle(win); }
             else if(cls==IDCMP_REFRESHWINDOW) { if(maximized)Log("Fullscreen IDCMP_REFRESHWINDOW"); BeginRefresh(win); last_menu=-1; if(screen_mode) DrawBoard(win); else DrawTitle(win); EndRefresh(win,TRUE); }
-            else if(cls==IDCMP_INTUITICKS && screen_mode && timed && !finished && !expired) { ULONG now,us,left,limit=TimeLimit(); CurrentTime(&now,&us); left=now-started>=limit?0:limit-(now-started); if(left!=elapsed){elapsed=left; if(!left){expired=1; no_moves=0; SoundPlay(SND_UNMATCH); DrawBoard(win);} DrawClock(win);} }
+            else if(cls==IDCMP_INTUITICKS && screen_mode && timed && !finished && !expired) { ULONG now,us,left,limit=TimeLimit(); CurrentTime(&now,&us); left=now-started>=limit?0:limit-(now-started); if(left!=elapsed){elapsed=left; if(!left){expired=1; no_moves=0; CountEnd(0); SoundPlay(SND_UNMATCH); DrawBoard(win);} DrawClock(win);} }
             else if(cls==IDCMP_VANILLAKEY) {
                 if(!screen_mode&&menu_page==7){
                     if(code==139||code==27||code=='q'||code=='Q'){menu_page=0;DrawTitle(win);continue;}
@@ -1553,15 +1704,16 @@ int main(int argc,char **argv)
                     }
                     if(code!='f'&&code!='F'&&code!=1)continue;
                 }
-                if(!screen_mode&&code>=128&&code<=136){if(code==135){running=FALSE;break;}if(code==128){EnterBoard(win,0);continue;}if(code==136)menu_page=1;else if(code==134)menu_page=menu_page==1?2:0;else menu_page=code-127;DrawTitle(win);continue;}
+                if(!screen_mode&&code>=128&&code<=136){if(code==135){running=FALSE;break;}if(code==128){EnterBoard(win,0);continue;}if(code==136)menu_page=1;else if(code==134)menu_page=menu_page==1?2:menu_page==9?3:0;else menu_page=code-127;DrawTitle(win);continue;}
                 if(!screen_mode&&menu_page==0&&(code==13||code==MENU_CONTINUE)){EnterBoard(win,resume_level!=0);continue;}
                 if(!screen_mode&&code==MENU_LEVELS){ChooseCurrent();menu_page=8;DrawTitle(win);continue;}
+                if(!screen_mode&&menu_page==3&&code==MENU_STATS){menu_page=9;DrawTitle(win);continue;}
                 if(!screen_mode&&code==MENU_LANGUAGE){german=!german;SavePrefs(win);DrawTitle(win);continue;}
                 if(!screen_mode&&menu_page==8){
                     int l;
                     if(code>=CHOOSE_CELL&&code<CHOOSE_CELL+CHOOSE_CELLS){if((l=ChooseLevel(code-CHOOSE_CELL))){current_level=l;EnterBoard(win,0);}continue;}
                     if(code>='1'&&code<='3')code+=CHOOSE_GROUP-'1';
-                    if(code>=CHOOSE_GROUP&&code<CHOOSE_GROUP+3){choose_group=code-CHOOSE_GROUP;choose_page=0;DrawTitle(win);continue;}
+                    if(code>=CHOOSE_GROUP&&code<CHOOSE_GROUP+3){if(timed){choose_group=code-CHOOSE_GROUP;choose_page=0;}else choose_page=(group_first[code-CHOOSE_GROUP]-1)/CHOOSE_CELLS;DrawTitle(win);continue;}
                     if(code==CHOOSE_PREV||code=='l'||code=='L'||code==CHOOSE_NEXT||code=='r'||code=='R'){ChooseTurn(code==CHOOSE_NEXT||code=='r'||code=='R'?1:-1);DrawTitle(win);continue;}
                     if(!code||!strchr("fFmMjJkKqQ\033\001",code))continue;
                 }
@@ -1607,7 +1759,7 @@ int main(int argc,char **argv)
                     }
                 } else if(code=='q'||code=='Q'||code==27) {
                     if(screen_mode) { LogClicks(); SaveGame(); screen_mode=0; menu_page=0; DrawTitle(win); }
-                    else { menu_page=menu_page==1?2:menu_page?0:6; DrawTitle(win); }
+                    else { menu_page=menu_page==1?2:menu_page==9?3:menu_page?0:6; DrawTitle(win); }
                 } else if(!screen_mode) {
                     if(code=='g'||code=='G'){SwitchAtlas();} else if(code=='a') timed=0; else if(code=='b') timed=1; else if(code=='t'||code=='T') timed=!timed;
                     if(!screen_mode) { SavePrefs(win); DrawTitleMode(win,0); }
@@ -1615,14 +1767,14 @@ int main(int argc,char **argv)
                     if((code=='h'||code=='H') && !expired && !finished) {
                         int a,b,os=selected,oa=hint_a,ob=hint_b;
                         selected=-1; hint_a=hint_b=-1;
-                        if(MahjongFindHint(tiles,&a,&b)) { hint_a=a;hint_b=b; if(timed) score=score>25?score-25:0; }
+                        if(MahjongFindHint(tiles,&a,&b)) { hint_a=a;hint_b=b; game_aided=1; if(timed) score=score>25?score-25:0; }
                         else CheckMoves();
                         if(!DirtyBoard(win,os,oa,ob,-1))DrawBoard(win);
-                    } else if(code=='s'||code=='S') { ShuffleBoard(win); } else if(code=='r'||code=='R') { StartLevel(); DrawBoard(win); }
+                    } else if(code=='s'||code=='S') { ShuffleBoard(win); } else if(code=='r'||code=='R') { StartLevel(1); DrawBoard(win); }
                     else if((code=='u'||code=='U') && undo_count && !expired && !finished) { hint_a=hint_b=-1; --undo_count; tiles[ua[undo_count]].removed=tiles[ub[undo_count]].removed=0; selected=-1; if(timed) score=score>125?score-125:0;SoundPlay(SND_PICK); CheckMoves(); DrawBoard(win); }
                     else if(code=='n'||code=='N') {
                         if(MahjongRemaining(tiles)==0 && current_level<LEVEL_COUNT) {
-                            current_level++; StartLevel(); DrawBoard(win);
+                            current_level++; StartLevel(0); DrawBoard(win);
                         }
                     }
                 }
@@ -1644,8 +1796,9 @@ int main(int argc,char **argv)
                     else if(MahjongRemove(tiles,selected,hit)) {
                         if((hint_a>=0 && tiles[hint_a].removed) || (hint_b>=0 && tiles[hint_b].removed)) hint_a=hint_b=-1;
                         ua[undo_count]=selected; ub[undo_count++]=hit; selected=-1; if(timed) score+=100;
+                        CountGame();
                         SoundPlay(MahjongRemaining(tiles)?SND_MATCH:SND_WIN);
-                        if(MahjongRemaining(tiles)==0) { finished=1; if(timed) {score+=elapsed; if(score>best[current_level-1])best[current_level-1]=score;} solved[current_level-1]=1; if(game_saved)DeleteGame(); SavePrefs(win); LogClicks(); Logf("Level complete: %d score %lu\n",current_level,score); screen_mode=0;menu_page=7;last_menu=-1;DrawTitle(win);continue; }
+                        if(MahjongRemaining(tiles)==0) { finished=1; CountEnd(1); if(timed) {score+=elapsed; if(score>best[current_level-1])best[current_level-1]=score;} solved[current_level-1]=1; if(game_saved||resume_level)DeleteGame(); SavePrefs(win); LogClicks(); Logf("Level complete: %d score %lu\n",current_level,score); screen_mode=0;menu_page=7;last_menu=-1;DrawTitle(win);continue; }
                         else CheckMoves();
                     } else {
                         selected=hit;SoundPlay(SND_UNMATCH);

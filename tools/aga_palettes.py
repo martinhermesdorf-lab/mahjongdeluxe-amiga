@@ -32,9 +32,7 @@ def tileset(i):
 
 
 def hud():
-    text = Path('src/gameplay_ui.h').read_text()
-    text = text[text.index('hud_marble[49152]={') + 19:]
-    return np.array(text[:text.index('}')].split(','), np.uint8).reshape(-1, 3)
+    return np.concatenate([raw(f'hud{n}.rgb', 3) for n in ('bt', 'dr', '2', '2')])
 
 
 def kmeans(points, k, rounds=14):
@@ -77,7 +75,7 @@ def build(points):
 if __name__ == '__main__':
     gold = np.array([[255, 235 - g, 140 - g] for g in range(48)] + [[255, 224, 121], [255, 214, 99], [160, 94, 15]], np.uint8)
     ui = [sample(np.concatenate([tileset(i) for i in (1, 2, 3, 4, 5)]), 42000),
-          sample(raw('panel.rgb', 3), 7000), sample(raw('mb15.rgb', 3), 5000), sample(hud(), 5000), sample(gold, 2500)]
+          sample(raw('panel.rgb', 3), 7000), sample(raw('mb15.rgb', 3), 5000), sample(hud(), 9000), sample(gold, 2500)]
     (A / 'aga0.pal').write_bytes(build(sample(raw('title.rgb', 3), 60000)))
     for n in range(6):
         picture = sample(raw(f'background{n + 1 if n else ""}.rgba', 4), 34000)
