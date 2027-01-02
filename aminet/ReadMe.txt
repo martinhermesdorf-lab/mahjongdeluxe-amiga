@@ -47,6 +47,8 @@ Changes in 1.3 beta
     resolution and reduced to exactly the size on the screen.
   - Backgrounds in true 4:3: the game fills the whole screen on 4:3 screens
     and on AGA.
+  - The buttons are now in the header. The bar at the bottom is gone, which
+    leaves more room for the board.
 
 Changes in 1.2
   - 200 new levels: geometric shapes, patterns, animals, buildings and other

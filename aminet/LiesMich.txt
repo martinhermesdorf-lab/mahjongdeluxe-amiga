@@ -50,6 +50,8 @@ Neu in 1.3 beta
     Auflösung gespeichert und genau auf die Bildschirmgröße verkleinert.
   - Hintergründe in echtem 4:3: Auf 4:3-Bildschirmen und auf AGA füllt das
     Spiel den ganzen Bildschirm.
+  - Die Knöpfe stehen jetzt oben im Kopf. Die untere Leiste ist weggefallen,
+    das Spielfeld hat mehr Platz.
 
 Neu in 1.2
   - 200 neue Level: geometrische Formen, Muster, Tiere, Gebäude und andere

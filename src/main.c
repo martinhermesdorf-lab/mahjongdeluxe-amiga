@@ -113,7 +113,6 @@ static void FreeAtlases(void){int i;WaitBlit();FreeFaces();atlas=NULL;for(i=0;i<
 #define BACK_H 576
 #define BACKGROUND_SIZE ((ULONG)BACK_W*BACK_H*4)
 static const char *const background_name[BACKGROUNDS]={"KOI POND","RIVER VALLEY","STONE GARDEN","OLD SHRINE","FOX PRIESTESS","GOLDEN DRAGON"};
-static const char *const background_name_de[BACKGROUNDS]={"KOI-TEICH","FLUSSTAL","STEINGARTEN","ALTER SCHREIN","FUCHSPRIESTERIN","GOLDDRACHE"};
 static int background=0;
 static int shadows=1;                          /* tiles throw shadows, D switches */
 static int ReadBackground(int n){
@@ -378,7 +377,7 @@ static void MakeFrame(struct Window *w){
 static int board_minx,board_miny,board_step=16,board_x,board_y;
 static int tilex(int i){return board_x+(tiles[i].x-board_minx)*board_step+tiles[i].layer*3;}
 static int tiley(int i){return board_y+(tiles[i].y-board_miny)*board_step-tiles[i].layer*3;}
-static void BoardLayout(void){int i,minx=999,miny=999,maxx=-999,maxy=-999,z=0,w,h;for(i=0;i<TILE_COUNT;i++)if(i<board_count){if(tiles[i].x<minx)minx=tiles[i].x;if(tiles[i].y<miny)miny=tiles[i].y;if(tiles[i].x>maxx)maxx=tiles[i].x;if(tiles[i].y>maxy)maxy=tiles[i].y;if(tiles[i].layer>z)z=tiles[i].layer;}board_minx=minx;board_miny=miny;w=maxx-minx+3;h=maxy-miny+3;board_step=24;if(w*board_step+z*3>720)board_step=(720-z*3)/w;if(h*board_step+z*3>410)board_step=(410-z*3)/h;board_x=(760-w*board_step-z*3)/2;board_y=105+z*3+(410-h*board_step-z*3)/2;}
+static void BoardLayout(void){int i,minx=999,miny=999,maxx=-999,maxy=-999,z=0,w,h;for(i=0;i<TILE_COUNT;i++)if(i<board_count){if(tiles[i].x<minx)minx=tiles[i].x;if(tiles[i].y<miny)miny=tiles[i].y;if(tiles[i].x>maxx)maxx=tiles[i].x;if(tiles[i].y>maxy)maxy=tiles[i].y;if(tiles[i].layer>z)z=tiles[i].layer;}board_minx=minx;board_miny=miny;w=maxx-minx+3;h=maxy-miny+3;board_step=24;if(w*board_step+z*3>720)board_step=(720-z*3)/w;if(h*board_step+z*3>435)board_step=(435-z*3)/h;board_x=(760-w*board_step-z*3)/2;board_y=105+z*3+(435-h*board_step-z*3)/2;}
 static int tile_transform=0,tx0,ty0;
 static int sx(int x){if(tile_transform)x=tx0+(x-tx0)*board_step/TILE_SCALE_X;return ox+(long)x*sw/760;}
 static int sy(int y){if(tile_transform)y=ty0+(y-ty0)*board_step/TILE_SCALE_Y;return oy+(long)y*sh/560;}
@@ -424,7 +423,6 @@ static void M(struct RastPort *rp,int x,int y){Move(rp,sx(x),sy(y));}
 static void D(struct RastPort *rp,int x,int y){Draw(rp,sx(x),sy(y));}
 static void E(struct RastPort *rp,int x,int y,int a,int b){DrawEllipse(rp,sx(x),sy(y),(long)a*sw/760,(long)b*sh/560);}
 
-static char status[80]="";
 
 static void Say(struct RastPort *rp,int x,int y,const char *s) {
  int row,col,start,c,a,b,d,e; SetDrMd(rp,JAM1);
@@ -1013,14 +1011,41 @@ static void HudRow(UBYTE *dst,const UBYTE *src,int pw,int merge){
  }
 }
 static int HudEnd(struct RastPort *rp,int x,int y){int pw=sx(x+hud_w)-sx(x),ph=sy(y+hud_h)-sy(y),j,yy,end,last=-1;UBYTE *out,*dst,*src;ULONG size;if(pw<=0||ph<=0||pw>21845){FreeMem(hud_buf,(ULONG)hud_w*hud_h*3);return 0;}size=(ULONG)pw*ph*3;out=AllocMem(size,MEMF_FAST|MEMF_PUBLIC);if(!out){FreeMem(hud_buf,(ULONG)hud_w*hud_h*3);return 0;}for(j=0;j<ph;j++){yy=(long)j*hud_h/ph;src=hud_buf+(ULONG)yy*hud_w*3;dst=out+(ULONG)j*pw*3;if(yy==last){memcpy(dst,dst-pw*3,pw*3);continue;}last=yy;HudRow(dst,src,pw,0);end=(long)(j+1)*hud_h/ph;while(++yy<end)HudRow(dst,src+=hud_w*3,pw,1);}RGBWrite(rp,out,pw*3,sx(x),sy(y),pw,ph);WaitBlit();FreeMem(out,size);FreeMem(hud_buf,(ULONG)hud_w*hud_h*3);return 1;}
-/* What the header, the line below it and the status line show now; the same text is not drawn
- * again. DrawBoard, which draws over all of them, forgets it. */
-static char hud_shown[3][100];
+/* What the header and the line below it show now; the same text is not drawn again. DrawBoard,
+ * which draws over both, forgets it. */
+static char hud_shown[2][100];
 static int HudSame(int i,const char *line){if(!strcmp(hud_shown[i],line))return 1;strcpy(hud_shown[i],line);return 0;}
-static void HudForget(void){hud_shown[0][0]=hud_shown[1][0]=hud_shown[2][0]=0;}
-static void HudLine(struct RastPort *rp,int y,const char *line){if(HudSame(y==22?0:1,line))return;if(rtg&&HudBegin(744,39)){HudText(16,10,line,10);if(HudEnd(rp,8,y))return;}Pen(rp,48);Fill(rp,8,y,751,y+38);Pen(rp,50);Say(rp,24,y+24,line);}
-static void DrawHeader(struct RastPort *rp){char line[100];LevelInfo info;MahjongGetLevelInfo(current_level,&info);sprintf(line,T("LEVEL %03d     %s     PAIRS LEFT: %d","LEVEL %03d     %s     NOCH %d PAARE"),current_level,GroupName(info.difficulty),MahjongRemaining(tiles)/2);HudLine(rp,22,line);}
-static void DrawMode(struct RastPort *rp){char line[100];if(timed)sprintf(line,T("TIME: %lu:%02lu     SCORE: %lu     SHUFFLE: %d/5","ZEIT: %lu:%02lu     PUNKTE: %lu     MISCHEN: %d/5"),elapsed/60,elapsed%60,score,5-shuffles);else strcpy(line,T("RELAX MODE - NO TIME OR SCORE","ENTSPANNT - OHNE ZEIT UND PUNKTE"));HudLine(rp,61,line);}
+static void HudForget(void){hud_shown[0][0]=hud_shown[1][0]=0;}
+/* The buttons at the right end of the header: label, left edge (760 x 560 coordinates) and width. */
+#define HUD_BUTTONS 4
+static const char *HudButton(int i,int *x,int *w){
+ const char *labels[]={T("H HINT","H TIPP"),T("U UNDO","U ZURÜCK"),T("S SHUFFLE","S MISCHEN"),T("ESC MENU","ESC MENÜ")};
+ int j;
+ *x=747;
+ for(j=HUD_BUTTONS-1;j>=i;j--){*w=9*(int)strlen(labels[j])+14;*x-=*w+(j<HUD_BUTTONS-1?3:0);}
+ return labels[i];
+}
+static void HudLine(struct RastPort *rp,int i,const char *line){
+ int y=i?61:22,b,x,w; const char *t;
+ if(HudSame(i,line))return;
+ if(rtg&&HudBegin(744,39)){
+  HudText(16,10,line,10);
+  if(!i)for(b=0;b<HUD_BUTTONS;b++){t=HudButton(b,&x,&w);HudBox(x-8,6,w,27,1);HudText(x-1,11,t,9);}
+  if(HudEnd(rp,8,y))return;
+ }
+ Pen(rp,48);Fill(rp,8,y,751,y+38);Pen(rp,50);Say(rp,24,y+24,line);
+ if(!i)for(b=0;b<HUD_BUTTONS;b++){t=HudButton(b,&x,&w);Button(rp,x,y+6,w,27,t,0);}
+}
+static int level_failed=0;
+static void DrawHeader(struct RastPort *rp){char line[100];LevelInfo info;MahjongGetLevelInfo(current_level,&info);sprintf(line,T("LEVEL %03d   %s   PAIRS LEFT: %d","LEVEL %03d   %s   NOCH %d PAARE"),current_level,GroupName(info.difficulty),MahjongRemaining(tiles)/2);HudLine(rp,0,line);}
+static void DrawMode(struct RastPort *rp){
+ char line[100];
+ if(level_failed)strcpy(line,T("LEVEL GENERATION FAILED - PLEASE REPORT THIS","LEVEL NICHT ERZEUGT - BITTE MELDEN"));
+ else if(expired)sprintf(line,T("TIME UP - R: RESTART     SCORE: %lu","ZEIT UM - R: NEU STARTEN     PUNKTE: %lu"),score);
+ else if(timed)sprintf(line,T("TIME: %lu:%02lu     SCORE: %lu     SHUFFLE: %d/5","ZEIT: %lu:%02lu     PUNKTE: %lu     MISCHEN: %d/5"),elapsed/60,elapsed%60,score,5-shuffles);
+ else strcpy(line,T("RELAX MODE - NO TIME OR SCORE","ENTSPANNT - OHNE ZEIT UND PUNKTE"));
+ HudLine(rp,1,line);
+}
 static void DrawClock(struct Window *w){DrawMode(w->RPort);}
 static void HudCenter(int x,int w,int y,const char *t){HudText(x+(w-10*(int)strlen(t))/2,y,t,10);}
 static void DrawNoMoves(struct RastPort *rp){
@@ -1035,8 +1060,6 @@ static void DrawNoMoves(struct RastPort *rp){
  Pen(rp,48);Fill(rp,185,185,575,365);Pen(rp,53);Say(rp,335,220,head);
  if(locked){Say(rp,275,250,limit);Say(rp,255,280,keys);}else{Say(rp,250,250,none);Button(rp,230,285,300,45,mix,1);}
 }
-static void DrawStatusRP(struct RastPort *rp){int i;const char *labels[]={T("H HINT","H TIPP"),T("U UNDO","U ZURÜCK"),T("S SHUFFLE","S MISCHEN"),T("ESC MENU","ESC MENÜ")};if(status[0]&&HudSame(2,status)){DrawNoMoves(rp);return;}if(rtg&&HudBegin(744,27)){HudText(8,5,status,8);for(i=0;i<4;i++){HudBox(390+i*87,2,85,23,1);HudText(390+i*87+(85-strlen(labels[i])*9)/2,5,labels[i],9);}if(HudEnd(rp,8,522)){DrawNoMoves(rp);return;}}Pen(rp,48);Fill(rp,8,522,751,548);Pen(rp,50);Say(rp,16,540,status);for(i=0;i<4;i++)Button(rp,398+i*87,524,85,23,labels[i],0);DrawNoMoves(rp);}
-static void DrawStatus(struct Window *w){DrawStatusRP(w->RPort);}
 static void HintOutline(struct RastPort *rp,int i){
  int x,y,a,b,c,d,k;
  if(i<0||i>=TILE_COUNT||tiles[i].removed)return;
@@ -1072,7 +1095,7 @@ static void DrawBoard(struct Window *w)
     if(!composed)for(z=0;z<32;z++) for(i=0;i<TILE_COUNT;i++) if(!tiles[i].removed && tiles[i].layer==z) DrawTile(rp,i,i==selected);
     if(composed)HintOutline(rp,selected);
     HintOutline(rp,hint_a);HintOutline(rp,hint_b);
-    DrawStatusRP(rp);
+    DrawNoMoves(rp);
     if(frame){
         int x=w->BorderLeft,y=w->BorderTop;
         BltBitMapRastPort(frame,x,y,w->RPort,x,y,w->Width-x-w->BorderRight,w->Height-y-w->BorderBottom,0xc0);
@@ -1089,9 +1112,9 @@ static UBYTE shadow_dark[SHADOW_STEPS+1][256];
 static int ShadowEdge(int d,int reach){return d<=0?SHADOW_STEPS:d>=reach?0:SHADOW_STEPS*(reach-d)/reach;}
 /* How far a shadow reaches beyond a tile of w x h pixels. */
 static void ShadowReach(int w,int h,int *left,int *top,int *right,int *bottom){*left=w/14+1;*top=h/16+1;*right=w/4+1;*bottom=h/5+1;}
-/* The board lies between the header and the status line; shadows must not touch them. */
+/* The board lies below the header; shadows must not touch it. */
 static int ShadowTop(void){return sy(101)-oy;}
-static int ShadowBottom(void){return sy(521)-oy;}
+static int ShadowBottom(void){return sh;}
 static void TileBox(int i,int *px,int *py,int *w,int *h){
  int x=tilex(i),y=tiley(i);
  tx0=x;ty0=y;tile_transform=1;*px=sx(x)-ox;*py=sy(y)-oy;*w=tile_w;*h=tile_h;tile_transform=0;
@@ -1210,7 +1233,7 @@ static int DirtyBoardRegion(struct Window *w,int oldsel,int olda,int oldb,int hi
  if(single>=0||single==-2)return 1;
  HintOutline(w->RPort,selected);HintOutline(w->RPort,hint_a);HintOutline(w->RPort,hint_b);
  DrawHeader(w->RPort);
- if(timed)DrawClock(w);DrawStatus(w);return 1;
+ if(timed)DrawClock(w);DrawNoMoves(w->RPort);return 1;
 }
 /* In fullscreen, avoid a large rectangle spanning distant matching tiles. */
 static ULONG click_count,click_us,click_max;     /* time from a click to the finished picture, for the log */
@@ -1227,7 +1250,7 @@ static int DirtyBoard(struct Window *w,int oldsel,int olda,int oldb,int hit){
  }
  HintOutline(w->RPort,selected);HintOutline(w->RPort,hint_a);HintOutline(w->RPort,hint_b);
  DrawHeader(w->RPort);
- if(timed)DrawClock(w);DrawStatus(w);return 1;
+ if(timed)DrawClock(w);DrawNoMoves(w->RPort);return 1;
 }
 /* Hit test in actual window pixels, using the same bounds and alpha
  * sampling as DrawTile. Reverse drawing order preserves occlusion. */
@@ -1260,34 +1283,32 @@ static void CheckMoves(void){
     int old=no_moves;
     no_moves=!finished && !expired && MahjongRemaining(tiles)>0 && !MahjongFindHint(tiles,&a,&b);
     if(no_moves){
-        strcpy(status,timed && shuffles>=5 ? T("No moves: U undo or R restart.","Kein Zug mehr: U zurück oder R neu.") : T("No moves: S to shuffle.","Kein Zug mehr: S mischt."));
         if(!old)Logf("No moves: level %d shuffle count %d\n",current_level,shuffles);
     }
 }
 static void ShuffleBoard(struct Window *w){
     if(expired || finished)return;
-    if(timed && shuffles>=5){strcpy(status,T("Shuffle limit reached.","Mischen ist aufgebraucht."));DrawStatus(w);return;}
+    if(timed && shuffles>=5){SoundPlay(SND_UNMATCH);return;}
     shuffle_seed=shuffle_seed*1103515245UL+12345UL;
     if(MahjongShuffle(tiles,shuffle_seed)){
         if(timed){shuffles++;score=score>=50?score-50:0;}
         undo_count=0; selected=hint_a=hint_b=-1;
-        strcpy(status,T("Shuffled. Undo history cleared.","Gemischt. Zurücknehmen beginnt neu."));SoundPlay(SND_SHUFFLE);
-    }else strcpy(status,T("Cannot shuffle. Try undo or restart.","Mischen geht nicht: U zurück oder R neu."));
+        SoundPlay(SND_SHUFFLE);
+    }else SoundPlay(SND_UNMATCH);
     CheckMoves(); DrawBoard(w);
 }
 static void StartLevel(void)
 {
     ULONG us; game_saved=0; selected=-1; hint_a=hint_b=-1; undo_count=0; expired=finished=no_moves=0; score=0; elapsed=0; shuffles=0;
     if(timed) { CurrentTime(&started,&us); elapsed=TimeLimit(); }
-    if(!MahjongInitLevel(tiles,current_level)) {
-        strcpy(status,T("Level generation failed - please report this.","Level nicht erzeugt - bitte melden."));
-    } else {board_count=MahjongRemaining(tiles);BoardLayout(); strcpy(status,T("Find and remove matching free pairs.","Finde Paare aus freien Steinen."));CheckMoves();}
+    level_failed=!MahjongInitLevel(tiles,current_level);
+    if(!level_failed){board_count=MahjongRemaining(tiles);BoardLayout();CheckMoves();}
 }
 /* From the menu to the board: a new game or, with resume, the saved one. */
 static void EnterBoard(struct Window *w,int resume){
  if(resume){
   if(!LoadGame(1)){last_menu=-1;DrawTitle(w);return;}
-  hint_a=hint_b=-1;BoardLayout();strcpy(status,T("Game resumed.","Weiter geht's."));CheckMoves();
+  level_failed=0;hint_a=hint_b=-1;BoardLayout();CheckMoves();
  }else StartLevel();
  SavePrefs(w);screen_mode=1;last_menu=-1;DrawBoard(w);
 }
@@ -1513,13 +1534,13 @@ int main(int argc,char **argv)
             ReplyMsg((struct Message *)msg);
             if(splash&&(cls==IDCMP_VANILLAKEY||(cls==IDCMP_MOUSEBUTTONS&&code==SELECTDOWN))){splash=0;if(aga)AgaPalette(win,background+1);SoundPlay(SND_BUTTON);DrawTitle(win);continue;}
             if(cls==IDCMP_MOUSEBUTTONS && code==SELECTDOWN && !screen_mode && sw>0 && sh>0){code=MenuHit((long)(mx-ox)*760/sw,(long)(my-oy)*560/sh); if(code){cls=IDCMP_VANILLAKEY;if(code!='k')SoundPlay(SND_BUTTON);}}
-            if(cls==IDCMP_MOUSEBUTTONS && code==SELECTDOWN && screen_mode && my>=sy(524)&&my<sy(547)){
-                int bi;for(bi=0;bi<4;bi++)if(mx>=sx(398+bi*87)&&mx<sx(483+bi*87)){code=bi==0?'h':bi==1?'u':bi==2?'s':27;cls=IDCMP_VANILLAKEY;if(bi!=2)SoundPlay(SND_BUTTON);break;}
+            if(cls==IDCMP_MOUSEBUTTONS && code==SELECTDOWN && screen_mode && my>=sy(28)&&my<sy(55)){
+                int bi,bx,bw;for(bi=0;bi<HUD_BUTTONS;bi++){HudButton(bi,&bx,&bw);if(mx>=sx(bx)&&mx<sx(bx+bw)){code=bi==0?'h':bi==1?'u':bi==2?'s':27;cls=IDCMP_VANILLAKEY;if(bi!=2)SoundPlay(SND_BUTTON);break;}}
             }
             if(cls==IDCMP_CLOSEWINDOW) { running=FALSE; break; }
             else if(cls==IDCMP_NEWSIZE) { if(maximized)Log("Fullscreen IDCMP_NEWSIZE"); Layout(win); if(screen_mode) DrawBoard(win); else DrawTitle(win); }
             else if(cls==IDCMP_REFRESHWINDOW) { if(maximized)Log("Fullscreen IDCMP_REFRESHWINDOW"); BeginRefresh(win); last_menu=-1; if(screen_mode) DrawBoard(win); else DrawTitle(win); EndRefresh(win,TRUE); }
-            else if(cls==IDCMP_INTUITICKS && screen_mode && timed && !finished && !expired) { ULONG now,us,left,limit=TimeLimit(); CurrentTime(&now,&us); left=now-started>=limit?0:limit-(now-started); if(left!=elapsed){elapsed=left; if(!left){expired=1; no_moves=0; strcpy(status,T("TIME UP - R to retry.","ZEIT UM - R startet neu."));SoundPlay(SND_UNMATCH); DrawBoard(win);} DrawClock(win);} }
+            else if(cls==IDCMP_INTUITICKS && screen_mode && timed && !finished && !expired) { ULONG now,us,left,limit=TimeLimit(); CurrentTime(&now,&us); left=now-started>=limit?0:limit-(now-started); if(left!=elapsed){elapsed=left; if(!left){expired=1; no_moves=0; SoundPlay(SND_UNMATCH); DrawBoard(win);} DrawClock(win);} }
             else if(cls==IDCMP_VANILLAKEY) {
                 if(!screen_mode&&menu_page==7){
                     if(code==139||code==27||code=='q'||code=='Q'){menu_page=0;DrawTitle(win);continue;}
@@ -1551,8 +1572,7 @@ int main(int argc,char **argv)
                     if(music?music_on:sound_on){if(!SoundInit())Logf("Sound: %s\n",SoundState());}
                     if(music)SoundMusic();else SoundPlay(SND_BUTTON);
                     SavePrefs(win);
-                    if(screen_mode){sprintf(status,"%s %s.",music?T("Music","Musik"):T("Sound","Effekte"),(music?music_on:sound_on)?T("on","an"):T("off","aus"));DrawStatus(win);}
-                    else DrawTitleMode(win,0);
+                    if(!screen_mode)DrawTitleMode(win,0);
                     continue;
                 }
                 if(code==1){win=ToggleAga(win);if(screen_mode)DrawBoard(win);else DrawTitle(win);break;} /* Ctrl-A */
@@ -1560,14 +1580,14 @@ int main(int argc,char **argv)
                     if(!SwitchBackground())continue;
                     if(aga)AgaPalette(win,background+1);
                     SavePrefs(win);
-                    if(screen_mode){sprintf(status,T("Background: %s.","Hintergrund: %s."),(german?background_name_de:background_name)[background]);DrawBoard(win);}
+                    if(screen_mode)DrawBoard(win);
                     else if(aga)DrawTitle(win);
                     else{BackgroundAroundMenu(win);DrawTitleMode(win,0);}
                     continue;
                 }
                 if(screen_mode&&(code=='d'||code=='D')){
                     shadows=!shadows;SavePrefs(win);
-                    sprintf(status,"%s %s.",T("Shadows","Schatten"),shadows?T("on","an"):T("off","aus"));DrawBoard(win);
+                    DrawBoard(win);
                     continue;
                 }
                 if(code=='f'||code=='F'){
@@ -1595,11 +1615,11 @@ int main(int argc,char **argv)
                     if((code=='h'||code=='H') && !expired && !finished) {
                         int a,b,os=selected,oa=hint_a,ob=hint_b;
                         selected=-1; hint_a=hint_b=-1;
-                        if(MahjongFindHint(tiles,&a,&b)) { hint_a=a;hint_b=b; if(timed) score=score>25?score-25:0; strcpy(status,T("Hint: both matching tiles highlighted.","Tipp: Zwei passende Steine sind markiert.")); }
+                        if(MahjongFindHint(tiles,&a,&b)) { hint_a=a;hint_b=b; if(timed) score=score>25?score-25:0; }
                         else CheckMoves();
                         if(!DirtyBoard(win,os,oa,ob,-1))DrawBoard(win);
                     } else if(code=='s'||code=='S') { ShuffleBoard(win); } else if(code=='r'||code=='R') { StartLevel(); DrawBoard(win); }
-                    else if((code=='u'||code=='U') && undo_count && !expired && !finished) { hint_a=hint_b=-1; --undo_count; tiles[ua[undo_count]].removed=tiles[ub[undo_count]].removed=0; selected=-1; if(timed) score=score>125?score-125:0; strcpy(status,T("Pair restored.","Paar zurückgelegt."));SoundPlay(SND_PICK); CheckMoves(); DrawBoard(win); }
+                    else if((code=='u'||code=='U') && undo_count && !expired && !finished) { hint_a=hint_b=-1; --undo_count; tiles[ua[undo_count]].removed=tiles[ub[undo_count]].removed=0; selected=-1; if(timed) score=score>125?score-125:0;SoundPlay(SND_PICK); CheckMoves(); DrawBoard(win); }
                     else if(code=='n'||code=='N') {
                         if(MahjongRemaining(tiles)==0 && current_level<LEVEL_COUNT) {
                             current_level++; StartLevel(); DrawBoard(win);
@@ -1626,10 +1646,9 @@ int main(int argc,char **argv)
                         ua[undo_count]=selected; ub[undo_count++]=hit; selected=-1; if(timed) score+=100;
                         SoundPlay(MahjongRemaining(tiles)?SND_MATCH:SND_WIN);
                         if(MahjongRemaining(tiles)==0) { finished=1; if(timed) {score+=elapsed; if(score>best[current_level-1])best[current_level-1]=score;} solved[current_level-1]=1; if(game_saved)DeleteGame(); SavePrefs(win); LogClicks(); Logf("Level complete: %d score %lu\n",current_level,score); screen_mode=0;menu_page=7;last_menu=-1;DrawTitle(win);continue; }
-                        else {strcpy(status,T("Good match.","Gutes Paar."));CheckMoves();}
+                        else CheckMoves();
                     } else {
                         selected=hit;SoundPlay(SND_UNMATCH);
-                        strcpy(status,T("Tiles do not match.","Die Steine passen nicht zusammen."));
                     }
                     if(no_moves || !DirtyBoard(win,oldsel,olda,oldb,hit))DrawBoard(win);
                     {ULONG n=Since(click_s,click_u);click_count++;click_us+=n;if(n>click_max)click_max=n;}
