@@ -266,8 +266,8 @@ def L(x,y):
     """virtual 760x560 coordinate -> window coordinate"""
     w=st.wins[-1]; full=w['w']==w['s'].W; bl,bt,br,bb=(0,0,0,0) if full else (4,18,4,14)
     cw=w['w']-bl-br;ch=w['h']-bt-bb
-    if cw*560>ch*760: sh=ch;sw=ch*760//560
-    else: sw=cw;sh=cw*560//760
+    if cw*3>ch*4: sh=ch;sw=ch*4//3
+    else: sw=cw;sh=ch if cw*100>=ch*124 else cw*3//4
     return ('click',bl+(cw-sw)//2+x*sw//760+1,bt+(ch-sh)//2+y*sh//560+1)
 def MN(i,saved=0):
     """main menu: 0 play, 1 levels, 2 options, 3 scores, 4 help, 5 credits, 6 exit; saved = with CONTINUE on top (-1)"""

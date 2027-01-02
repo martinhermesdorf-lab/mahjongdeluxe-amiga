@@ -34,3 +34,4 @@
 - [x] V1.2: 200 new levels in clearly different shapes; beta approved by the project owner.
 - [x] V1.2: GitHub and itch.io release.
 - [ ] V1.2: Aminet release.
+- [ ] V1.3 beta: sharper tiles, true 4:3 pictures; test on real hardware.

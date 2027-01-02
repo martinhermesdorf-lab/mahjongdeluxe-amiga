@@ -11,17 +11,16 @@ import argparse, shutil, struct, subprocess, tempfile
 from pathlib import Path
 from PIL import Image, ImageDraw
 from icon_art import glow, magicwb
+from generate_tiles import unpack
 
 NAME = 'MahjongDeluxe'
-VERSION = '1.2'
+VERSION = '1.3beta'
 WB = [(170, 170, 170), (0, 0, 0), (255, 255, 255), (102, 136, 187)]   # Workbench 2.x+ pens
 SIZE = 56
 
 
 def tile(index):
-    raw = Path('assets/tileset1.rgba').read_bytes()
-    n = 48 * 60 * 4
-    return Image.frombytes('RGBA', (48, 60), raw[index * n:(index + 1) * n])
+    return unpack('assets/tileset1.dat')[index]
 
 
 def picture(kind):

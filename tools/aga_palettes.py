@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 import numpy as np
 from PIL import Image
+from generate_tiles import unpack
 
 FIXED = {0: (0, 0, 0), 17: (224, 64, 64), 18: (0, 0, 0), 19: (224, 224, 192)}
 A = Path('assets')
@@ -24,6 +25,10 @@ def sample(data, n):
 
 def raw(name, channels):
     return np.frombuffer((A / name).read_bytes(), np.uint8).reshape(-1, channels)
+
+
+def tileset(i):
+    return np.concatenate([np.array(t.resize((48, 60), Image.Resampling.BOX)).reshape(-1, 4) for t in unpack(A / f'tileset{i}.dat')])
 
 
 def hud():
@@ -71,7 +76,7 @@ def build(points):
 
 if __name__ == '__main__':
     gold = np.array([[255, 235 - g, 140 - g] for g in range(48)] + [[255, 224, 121], [255, 214, 99], [160, 94, 15]], np.uint8)
-    ui = [sample(np.concatenate([raw(f'tileset{i}.rgba', 4) for i in (1, 2, 3, 4, 5)]), 42000),
+    ui = [sample(np.concatenate([tileset(i) for i in (1, 2, 3, 4, 5)]), 42000),
           sample(raw('panel.rgb', 3), 7000), sample(raw('mb15.rgb', 3), 5000), sample(hud(), 5000), sample(gold, 2500)]
     (A / 'aga0.pal').write_bytes(build(sample(raw('title.rgb', 3), 60000)))
     for n in range(6):
