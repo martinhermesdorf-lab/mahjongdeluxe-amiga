@@ -35,3 +35,5 @@
 - [x] V1.2: GitHub and itch.io release.
 - [ ] V1.2: Aminet release.
 - [ ] V1.3 beta: sharper tiles, true 4:3 pictures; test on real hardware.
+- [ ] After V1.3: deal the tiles anew, and always solvable, at each start of a level; a continued game keeps its board.
+- [ ] After V1.3: statistics (games played and solved, times, winning streak); idea of a player.
