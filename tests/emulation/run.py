@@ -266,8 +266,8 @@ def L(x,y):
     """virtual 760x560 coordinate -> window coordinate"""
     w=st.wins[-1]; full=w['w']==w['s'].W; bl,bt,br,bb=(0,0,0,0) if full else (4,18,4,14)
     cw=w['w']-bl-br;ch=w['h']-bt-bb
-    if cw*560>ch*760: sh=ch;sw=ch*760//560
-    else: sw=cw;sh=cw*560//760
+    if cw*3>ch*4: sh=ch;sw=ch*4//3
+    else: sw=cw;sh=ch if cw*100>=ch*124 else cw*3//4
     return ('click',bl+(cw-sw)//2+x*sw//760+1,bt+(ch-sh)//2+y*sh//560+1)
 def MN(i,saved=0):
     """main menu: 0 play, 1 levels, 2 options, 3 scores, 4 help, 5 credits, 6 exit; saved = with CONTINUE on top (-1)"""
@@ -315,7 +315,7 @@ def sc_restart():
 def sc_nomode():
     st.avail-={0x50011000,0x50021000}; yield('key',' '); yield None; shot('n1'); yield('close',)
 sc_hd0=sc_p0=None
-script={'full':sc_full,'mode':sc_mode,'restart':sc_restart,'nomode':sc_nomode,'hd':sc_hd0,'p96':sc_p0,'prev':sc_p0,'snd':sc_p0,'menu':sc_p0,'mkey':sc_p0,'bg':sc_p0,'bg2':sc_p0,'bgmiss':sc_p0,'bgall':sc_p0,'new':sc_p0,'resume':sc_p0,'aga':sc_p0,'speed':sc_p0,'levels':sc_p0,'pages':sc_p0}[sys.argv[2]]
+script={'full':sc_full,'mode':sc_mode,'restart':sc_restart,'nomode':sc_nomode,'hd':sc_hd0,'p96':sc_p0,'prev':sc_p0,'snd':sc_p0,'menu':sc_p0,'mkey':sc_p0,'bg':sc_p0,'bg2':sc_p0,'bgmiss':sc_p0,'bgall':sc_p0,'new':sc_p0,'resume':sc_p0,'aga':sc_p0,'speed':sc_p0,'levels':sc_p0,'pages':sc_p0,'hud':sc_p0}[sys.argv[2]]
 if sys.argv[2]=='nomode': st.avail-={0x50011000,0x50021000}
 def sc_hd():
     yield('key',' '); yield None
@@ -405,6 +405,15 @@ def sc_speed():
     yield L(300,460); yield None; yield MN(1); yield None; shot('s5_levels'); yield L(500,420); yield None; shot('s6_levels2'); yield L(500,420); yield L(230,114); yield cell(0); yield None; shot('s7_board')
     yield from play('speed',3); yield None; shot('s8_moves'); yield('key','u'); yield None; yield('key','s'); yield None; shot('s9_shuffled'); yield('close',)
 if sys.argv[2]=='speed': script=sc_speed
+def sc_hud():
+    """the four buttons in the header, by mouse; then German and the end of the time"""
+    yield('key',' '); yield None; yield('key','\r'); yield None; shot('u0_board')
+    yield L(455,41); yield None; shot('u1_hint'); yield from play('hud',2); yield L(525,41); yield None; shot('u2_undo')
+    yield L(605,41); yield None; shot('u3_shuffle'); yield L(700,41); yield None; shot('u4_menu')
+    yield MN(2,1); yield L(290,410); yield None; shot('u5_settings'); yield L(480,252); yield None; shot('u6_settings')
+    yield L(300,460); yield L(470,410); yield L(300,460); yield MN(0,1); yield None; shot('u7_timed')
+    st.skew=getattr(st,'skew',0)+100000; yield('tick',); yield None; shot('u8_time_up'); yield('key','r'); yield None; shot('u9_restart'); yield('close',)
+if sys.argv[2]=='hud': script=sc_hud
 def sc_levels():
     """whole levels from each group with undo, shuffle and background change; FIRST=cell of the first page"""
     c=int(os.environ.get('FIRST','0'))

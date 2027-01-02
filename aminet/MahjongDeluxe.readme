@@ -3,7 +3,7 @@ Kurz:         Mahjong-Solitaire, 200 Ebenen, RTG/AGA
 Author:       @AUTHOR@
 Uploader:     @UPLOADER@
 Type:         game/think
-Version:      1.2
+Version:      1.3beta
 Architecture: m68k-amigaos >= 3.0
 Requires:     68030, RTG or AGA, 16 MB Fast RAM
 Distribution: Aminet

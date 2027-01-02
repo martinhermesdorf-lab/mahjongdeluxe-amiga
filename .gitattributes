@@ -8,3 +8,5 @@
 *.o binary
 *.jpg binary
 *.pal binary
+*.dat binary
+*.pack binary

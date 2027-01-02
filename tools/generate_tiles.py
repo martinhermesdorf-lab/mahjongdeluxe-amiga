@@ -4,7 +4,8 @@ from pathlib import Path
 import math, hashlib
 import numpy as np
 ROOT=Path(__file__).resolve().parents[1]
-S=4
+S=8                 # drawing scale
+TW,TH=96,120        # size of a stored picture; the game reduces it to the size on the screen
 FONT='/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc'
 # Marbled jade: colours of the stone from dark to light, light vein, dark crack; inks for red, green, blue
 JADE=dict(stone=((120,178,142),(168,212,180),(214,238,218),(240,250,240),(70,136,102)),side=(60,118,84),
@@ -51,7 +52,8 @@ def tile(i,face,base,jade=None):
  def poly(p,c):d.polygon([(round(x*S),round(y*S)) for x,y in p],fill=c)
  def line(p,c,w=1):d.line([(round(x*S),round(y*S)) for x,y in p],fill=c,width=round(w*S))
  def text(ch,x,y,size,c):
-  f=ImageFont.truetype(FONT,size*S,index=3); d.text((x*S,y*S),ch,font=f,fill=c,anchor='mm')
+  f=ImageFont.truetype(FONT,size*S,index=3);b=d.textbbox((0,0),ch,font=f)   # centred by its ink, a little bolder than the font
+  d.text((x*S-(b[0]+b[2])/2,y*S-(b[1]+b[3])/2),ch,font=f,fill=c,stroke_width=round(.3*S),stroke_fill=c)
  rr((2,5,46,58),6,tuple(int(v*.65) for v in base));rr((1,3,44,55),6,base)
  rr((1,1,44,51),6,tuple(int(v*.79) for v in face));rr((1,1,43,48),6,face)
  for y in range(5,46):
@@ -60,46 +62,59 @@ def tile(i,face,base,jade=None):
  if jade is not None:
   body=stone(im,i,jade['stone']);im=Image.new('RGBA',im.size);d=ImageDraw.Draw(im);face=(0,0,0,0)   # symbols on a layer of their own
  if i<9:
-  n=i+1;r=12 if n==1 else 4.5 if n>=7 else 5.5
+  n=i+1;r=14 if n==1 else 5.4 if n>=7 else 6.6
   for j,(x,y) in enumerate(patterns[n]):
    x-=2;c=blue if n in (1,3,6,9) else red if n in (4,7) or n==5 and j==2 else green
    ellipse((x-r,y-r,x+r,y+r),c)
+   if n>1:   # small circles: a plain ring with a dot stays clear when the game reduces it
+    ellipse((x-r*.58,y-r*.58,x+r*.58,y+r*.58),face);ellipse((x-r*.24,y-r*.24,x+r*.24,y+r*.24),c);continue
    for a in range(6):
     xx=x+math.cos(a*math.pi/3)*r*.48; yy=y+math.sin(a*math.pi/3)*r*.48; q=r*.24
     ellipse((xx-q,yy-q,xx+q,yy+q),face)
-   ellipse((x-r*.18,y-r*.18,x+r*.18,y+r*.18),red if n==1 else face)
+   ellipse((x-r*.18,y-r*.18,x+r*.18,y+r*.18),red)
  elif i<18:
   n=i-8
   if n==1:
    line([(7,42),(36,30)],(119,78,36),2);poly([(13,33),(7,44),(21,36)],blue);ellipse((13,15,31,36),blue);ellipse((20,16,31,31),face);ellipse((23,9,35,20),red);poly([(34,13),(40,15),(34,17)],(211,143,36));ellipse((30,12,32,14),blue);poly([(15,19),(25,23),(14,33)],green);poly([(26,37),(38,39),(33,32)],green)
   else:
    for j,(x,y) in enumerate(patterns[n]):
-    x-=2;c=red if n in (5,7,9) and j==0 else green;h=4 if n>=7 else 5
-    rr((x-2.2,y-h,x+2.2,y+h),1,c);line([(x-3,y-h),(x+3,y-h)],c,1.4);line([(x-3,y+h),(x+3,y+h)],c,1.4);line([(x-.8,y-h+1),(x-.8,y+h-1)],(100,166,91),.7)
+    x-=2;c=red if n in (5,7,9) and j==0 else green;h=4.2 if n>=7 else 6
+    rr((x-2.6,y-h,x+2.6,y+h),1,c);line([(x-4,y-h),(x+4,y-h)],c,1.8);line([(x-4,y+h),(x+4,y+h)],c,1.8);line([(x-.6,y-h+1.5),(x-.6,y+h-1.5)],(100,166,91),1)
  elif i<27:
-  text('一二三四五六七八九'[i-18],22,13,19,blue);text('萬',22,34,23,red)
+  text('一二三四五六七八九'[i-18],22,11.5,18,blue);text('萬',22,34,25,red)
  elif i<33:
-  text('東南西北中發'[i-27],22,24,34,red if i==31 else green if i==32 else blue)
+  text('東南西北中發'[i-27],22,24.5,40,red if i==31 else green if i==32 else blue)
  else:
-  rr((8,8,36,42),2,blue);rr((10,10,34,40),1,face);rr((12,12,32,38),1,blue);rr((13,13,31,37),1,face)
+  rr((7,7,37,43),2,blue);rr((10,10,34,40),1,face);rr((12.5,12.5,31.5,37.5),1,blue);rr((14.5,14.5,29.5,35.5),1,face)
  if jade is not None:
   # carved: a light rim at the lower right of each symbol
   rim=Image.new('RGBA',im.size);rim.paste(jade['rim'],(S//2,S//2),im.getchannel('A').point(lambda a:a*jade['rim'][3]//255))
   body.alpha_composite(rim);body.alpha_composite(im);im=body
- return im.resize((48,60),Image.Resampling.LANCZOS)
+ return im.resize((TW,TH),Image.Resampling.LANCZOS)
+def pack(tiles):
+ """One set as the game reads it: 256 RGB colours, then 34 pictures of TW x TH colour numbers; 0 is transparent."""
+ px=np.array([np.array(t) for t in tiles]);rgb=px[...,:3].reshape(-1,3);inside=px[...,3].reshape(-1)>=128
+ im=Image.fromarray(rgb[inside].reshape(1,-1,3)).quantize(255,Image.Quantize.MEDIANCUT,kmeans=3,dither=Image.Dither.NONE)
+ pal=(im.getpalette()+[0]*768)[:765]
+ out=np.zeros(len(rgb),np.uint8);out[inside]=np.array(im).reshape(-1)+1
+ return bytes(3)+bytes(pal)+out.tobytes()
+def unpack(path):
+ """The 34 pictures of a stored set, RGBA."""
+ raw=np.frombuffer(Path(path).read_bytes(),np.uint8);pal=raw[:768].reshape(-1,3);px=raw[768:].reshape(-1,TH,TW)
+ return [Image.fromarray(np.dstack([pal[p],np.where(p>0,255,0).astype(np.uint8)]),'RGBA') for p in px]
 def main():
- masks=None; previews=[]
+ masks=None;(ROOT/'previews').mkdir(exist_ok=True)
  for k,(name,*look) in enumerate(styles,1):
   tiles=[tile(i,*look) for i in range(34)]
-  raw=b''.join(t.tobytes() for t in tiles);assert len(raw)==391680
+  raw=pack(tiles);assert len(raw)==768+34*TW*TH
   assert len(set(t.tobytes() for t in tiles))==34
-  m=[t.getchannel('A').tobytes() for t in tiles];assert all(x==m[0] for x in m)
+  m=[t.getchannel('A').point(lambda a:255*(a>=128)).tobytes() for t in tiles];assert all(x==m[0] for x in m)
   if masks is not None:assert m==masks
   masks=m
-  (ROOT/'assets'/f'tileset{k}.rgba').write_bytes(raw)
-  sheet=Image.new('RGBA',(9*48,4*60));preview=Image.new('RGB',(9*58,4*70),(43,51,60))
+  (ROOT/'assets'/f'tileset{k}.dat').write_bytes(raw)
+  sheet=Image.new('RGBA',(9*TW,4*TH))
   for i,t in enumerate(tiles):
-   x=i%9;y=i//9;sheet.paste(t,(x*48,y*60));preview.paste(t,(x*58+5,y*70+5),t)
-  sheet.save(ROOT/'assets'/f'tileset{k}.png');preview.resize((1044,560),Image.Resampling.NEAREST).save(ROOT/'previews'/f'tileset{k}.png')
+   x=i%9;y=i//9;sheet.paste(t,(x*TW,y*TH))
+  sheet.save(ROOT/'previews'/f'tileset{k}.png')
   print(name,len(raw),hashlib.sha256(raw).hexdigest())
 if __name__=='__main__':main()

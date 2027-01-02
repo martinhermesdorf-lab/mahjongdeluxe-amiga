@@ -1,5 +1,5 @@
-Mahjong Deluxe 1.2
-==================
+Mahjong Deluxe 1.3 beta
+=======================
 
 Requirements
   AmigaOS 3.x, 68030 or better, 1 MB Chip RAM, 16 MB Fast RAM and
@@ -41,6 +41,14 @@ If something goes wrong
   of the program, or type MahjongDeluxe AGA in a Shell.
   To start from scratch, delete MahjongDeluxe12.save, MahjongDeluxe12.bak
   and MahjongDeluxe.game.
+
+Changes in 1.3 beta
+  - Sharper tiles with larger, clearer symbols. They are stored in twice the
+    resolution and reduced to exactly the size on the screen.
+  - Backgrounds in true 4:3: the game fills the whole screen on 4:3 screens
+    and on AGA.
+  - The buttons are now in the header. The bar at the bottom is gone, which
+    leaves more room for the board.
 
 Changes in 1.2
   - 200 new levels: geometric shapes, patterns, animals, buildings and other

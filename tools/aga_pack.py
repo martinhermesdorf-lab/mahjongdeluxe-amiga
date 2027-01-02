@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 ROOT = Path(__file__).resolve().parent.parent
 A = ROOT/'assets'
-SW, SH, OX, OY = 640, 640*560//760, 0, (512-640*560//760)//2
+SW, SH, OX, OY = 640, 512, 0, 0
 sx = lambda x: OX+x*SW//760
 sy = lambda y: OY+y*SH//560
 
@@ -63,7 +63,7 @@ for i in range(6): art('scene%d.rgb' % (i+1), 266, 196, 406, 113, 133, 98)
 for i, n in enumerate(('EASY', 'MEDIUM', 'HARD')): button(180+i*137, 96, 125, 36, n, 80)
 button(180, 403, 125, 40, 'PREVIOUS', 90); button(454, 403, 125, 40, 'NEXT', 90)
 
-entries = [('title', 628, 471, pens(scale('title.rgb', 1024, 768, 628, 471), 6, 20, 'aga0.pal').tobytes())]
+entries = [('title', 640, 512, pens(scale('title.rgb', 1024, 768, 640, 512), 0, 0, 'aga0.pal').tobytes())]
 for (name, pw, ph), (aw, ah) in todo.items(): entries.append((name, pw, ph, scale(name, aw, ah, pw, ph).tobytes()))
 pos = 8+24*len(entries); head = b'MDP1'+struct.pack('>I', len(entries)); data = b''
 for name, w, h, d in entries:

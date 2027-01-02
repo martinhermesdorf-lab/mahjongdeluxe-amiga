@@ -2,7 +2,7 @@
 """Game files of the selectable backgrounds, from the pictures in tools/.
 
 Run in the project directory; needs Pillow and DejaVu Serif Bold Italic. Writes
-  assets/background2.rgba .. background6.rgba the pictures, 760 x 560 RGBA
+  assets/background.rgba .. background6.rgba the pictures, 768 x 576 RGBA
   assets/scene1.rgb .. scene6.rgb             small pictures for the Options menu
   assets/preview1.rgb .. preview5.rgb         see tileset_preview.py
   assets/mb1.rgb .. mb3.rgb, mb29.rgb .. 33   buttons, see options_buttons.py
@@ -12,20 +12,20 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-W, H = 760, 560
+W, H = 768, 576
 X, Y, PW, PH = 406, 113, 133, 98        # menu rectangle, see BackgroundChoice in main.c
 Q = 4                                   # supersampling
 
 # source picture and the left and upper edge of the part that is used, in source pixels
-PICTURES = (('mountain-source.png', 0, 0),
-            ('stonegarden-source.jpg', 72, 0), ('oldshrine-source.png', 0, 6), ('priestess-source.png', 50, 0),
+PICTURES = (('koi-source.png', 7, 0), ('mountain-source.png', 13, 0),
+            ('stonegarden-source.jpg', 80, 0), ('oldshrine-source.png', 0, 0), ('priestess-source.png', 61, 0),
             ('dragon-source.png', 0, 0))
-for number, (name, left, top) in enumerate(PICTURES, 2):
+for number, (name, left, top) in enumerate(PICTURES, 1):
     im = Image.open(f'tools/{name}').convert('RGB')
     scale = min(im.width / W, im.height / H)
     im = im.resize((W, H), Image.Resampling.LANCZOS, (left, top, left + W * scale, top + H * scale))
     im.putalpha(255)
-    Path(f'assets/background{number}.rgba').write_bytes(im.tobytes())
+    Path(f'assets/background{number if number > 1 else ""}.rgba').write_bytes(im.tobytes())
 
 panel = Image.open('assets/panel.png').convert('RGB')
 for number, name in enumerate(['background'] + [f'background{k}' for k in range(2, 7)], 1):
