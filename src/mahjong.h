@@ -26,6 +26,11 @@ typedef struct LevelInfo {
 
 void MahjongGetLevelInfo(int level, LevelInfo *info);
 int MahjongInitLevel(Tile tiles[TILE_COUNT], int level);
+/* A level with its tiles dealt by seed; the same seed gives the same board, which can always be
+ * solved. Seed 0 is the board of MahjongInitLevel. */
+int MahjongDeal(Tile tiles[TILE_COUNT], int level, unsigned long seed);
+/* All tiles in their places, without faces. */
+int MahjongLayout(Tile tiles[TILE_COUNT], int level);
 int MahjongIsFree(const Tile tiles[TILE_COUNT], int idx);
 int MahjongMatch(const Tile tiles[TILE_COUNT], int a, int b);
 int MahjongRemove(Tile tiles[TILE_COUNT], int a, int b);

@@ -315,7 +315,7 @@ def sc_restart():
 def sc_nomode():
     st.avail-={0x50011000,0x50021000}; yield('key',' '); yield None; shot('n1'); yield('close',)
 sc_hd0=sc_p0=None
-script={'full':sc_full,'mode':sc_mode,'restart':sc_restart,'nomode':sc_nomode,'hd':sc_hd0,'p96':sc_p0,'prev':sc_p0,'snd':sc_p0,'menu':sc_p0,'mkey':sc_p0,'bg':sc_p0,'bg2':sc_p0,'bgmiss':sc_p0,'bgall':sc_p0,'new':sc_p0,'resume':sc_p0,'aga':sc_p0,'speed':sc_p0,'levels':sc_p0,'pages':sc_p0,'hud':sc_p0}[sys.argv[2]]
+script={'full':sc_full,'mode':sc_mode,'restart':sc_restart,'nomode':sc_nomode,'hd':sc_hd0,'p96':sc_p0,'prev':sc_p0,'snd':sc_p0,'menu':sc_p0,'mkey':sc_p0,'bg':sc_p0,'bg2':sc_p0,'bgmiss':sc_p0,'bgall':sc_p0,'new':sc_p0,'resume':sc_p0,'aga':sc_p0,'speed':sc_p0,'levels':sc_p0,'pages':sc_p0,'hud':sc_p0,'deal':sc_p0,'hard':sc_p0}[sys.argv[2]]
 if sys.argv[2]=='nomode': st.avail-={0x50011000,0x50021000}
 def sc_hd():
     yield('key',' '); yield None
@@ -414,6 +414,37 @@ def sc_hud():
     yield L(300,460); yield L(470,410); yield L(300,460); yield MN(0,1); yield None; shot('u7_timed')
     st.skew=getattr(st,'skew',0)+100000; yield('tick',); yield None; shot('u8_time_up'); yield('key','r'); yield None; shot('u9_restart'); yield('close',)
 if sys.argv[2]=='hud': script=sc_hud
+def solve(tag):
+    """to the end; where a board needs care and the hints lead nowhere, shuffle"""
+    for i in range(4):
+        yield from play(tag); yield None; yield('key','s'); yield None
+def sc_deal():
+    """boards are dealt anew at each start, but not by R or by continuing; then the statistics"""
+    stats=lambda: (MN(3),L(300,407))
+    yield('key',' '); yield None
+    for e in stats(): yield e
+    yield None; shot('v0_stats_empty'); yield L(300,460); yield None; shot('v1_highscores'); yield L(300,460)
+    yield('key','\r'); yield None; shot('v2_board'); yield('key','r'); yield None; shot('v3_restart')
+    yield from play('deal',3); yield None; shot('v4_three'); yield('key','\x1b'); yield('key','\r'); yield None; shot('v5_continued')
+    yield('key','r'); yield None; shot('v6_restart'); yield from solve('first'); shot('v7_complete')
+    yield L(300,372); yield None; shot('v8_again'); st.skew=getattr(st,'skew',0)+754; yield('key','s'); yield None; yield from solve('second')
+    yield('key','\x1b')
+    for e in stats(): yield e
+    yield None; shot('v9_stats'); yield L(300,460); yield L(300,460)
+    yield MN(1); yield None; shot('va_chooser'); yield L(380,114); yield None; shot('vb_jump'); yield L(517,114); yield None; yield L(500,420); yield None; shot('vc_next'); yield('key','\x1b')
+    yield MN(2); yield L(470,410); yield None; yield L(290,410); yield L(480,252); yield L(300,460); yield L(300,460); yield MN(1); yield None; shot('vd_timed'); yield cell(0); yield None; shot('ve_timed'); yield('key','\x1b')
+    for e in stats(): yield e
+    yield None; shot('vf_stats_de'); yield('close',)
+if sys.argv[2]=='deal': script=sc_deal
+def sc_hard():
+    """time to deal a hard level, for PROF; the log of the game has the numbers"""
+    yield('key',' '); yield None
+    yield MN(1); yield L(500,114); yield L(500,420); yield None
+    for i in range(4): yield L(500,420)
+    yield None; yield cell(5); yield None; shot('w0')
+    for i in range(9): yield('key','\x1b'); yield('key','p'); yield MN(0); yield None
+    yield('close',)
+if sys.argv[2]=='hard': script=sc_hard
 def sc_levels():
     """whole levels from each group with undo, shuffle and background change; FIRST=cell of the first page"""
     c=int(os.environ.get('FIRST','0'))

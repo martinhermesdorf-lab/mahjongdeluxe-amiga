@@ -1,4 +1,4 @@
-Mahjong Deluxe 1.3
+Mahjong Deluxe 1.4 beta
 =======================
 
 Voraussetzungen
@@ -43,7 +43,18 @@ Wenn etwas nicht klappt
   AGA-Bildschirm. Ist gar nichts zu sehen, entferne im Icon des Programms die
   Klammern um das Merkmal (AGA) oder gib in einer Shell MahjongDeluxe AGA ein.
   Ganz von vorn beginnst du, indem du MahjongDeluxe12.save,
-  MahjongDeluxe12.bak und MahjongDeluxe.game löschst.
+  MahjongDeluxe12.bak, MahjongDeluxe.game und MahjongDeluxe.stats löschst.
+
+Neu in 1.4 beta
+  - Die Steine werden bei jedem Start eines Levels neu verteilt und lassen sich
+    immer abräumen. R beginnt mit derselben Verteilung von vorn, und ein
+    unterbrochenes Spiel geht genau so weiter, wie du es verlassen hast.
+  - Statistik unter Bestenliste: gespielte und gelöste Partien, Zeiten und
+    gelöste Partien in Folge, für alle Level und für das zuletzt gespielte.
+    Eine Partie zählt ab dem ersten abgeräumten Paar.
+  - Die Schwierigkeitsgrade gibt es nur noch beim Spiel auf Zeit. Ohne Uhr sind
+    alle 200 Level in einer Liste.
+  - Die Ränder neben dem Bild sind schwarz.
 
 Neu in 1.3
   - Schärfere Steine mit größeren, klareren Symbolen. Sie werden in doppelter

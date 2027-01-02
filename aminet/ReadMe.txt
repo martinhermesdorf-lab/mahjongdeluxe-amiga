@@ -1,4 +1,4 @@
-Mahjong Deluxe 1.3
+Mahjong Deluxe 1.4 beta
 =======================
 
 Requirements
@@ -39,8 +39,19 @@ If something goes wrong
   Picture wrong on the graphics card? Press Ctrl+A for the AGA screen. If you
   cannot see anything, remove the brackets from the tool type (AGA) in the icon
   of the program, or type MahjongDeluxe AGA in a Shell.
-  To start from scratch, delete MahjongDeluxe12.save, MahjongDeluxe12.bak
-  and MahjongDeluxe.game.
+  To start from scratch, delete MahjongDeluxe12.save, MahjongDeluxe12.bak,
+  MahjongDeluxe.game and MahjongDeluxe.stats.
+
+Changes in 1.4 beta
+  - The tiles are dealt anew at each start of a level and can always be solved.
+    R starts again with the same tiles, and a game you left continues exactly
+    as it was.
+  - Statistics under Highscores: games played and solved, times and games
+    solved in a row, for all levels and for the one played last. A game counts
+    from the first pair you remove.
+  - Easy, medium and hard only exist in Timed mode. Relax mode has all 200
+    levels in one list.
+  - The margins beside the picture are black.
 
 Changes in 1.3
   - Sharper tiles with larger, clearer symbols. They are stored in twice the

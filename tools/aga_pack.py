@@ -51,7 +51,7 @@ for i, n in enumerate(('CONTINUE', 'PLAY', 'CHOOSE LEVEL', 'OPTIONS', 'HIGHSCORE
     button(230, 102+i*47, 300, 42, n, 90)
     if i: button(230, 106+(i-1)*55, 300, 45, n, 90)
 for y, n in ((285, 'NEXT LEVEL'), (350, 'REPLAY LEVEL'), (415, 'MAIN MENU')): button(230, y, 300, 45, n)
-button(180, 230, 190, 45, 'RELAX'); button(390, 230, 189, 45, 'TIMED'); button(230, 450, 300, 35, 'BACK'); button(230, 230, 300, 45, 'YES - EXIT')
+button(180, 230, 190, 45, 'RELAX'); button(390, 230, 189, 45, 'TIMED'); button(230, 450, 300, 35, 'BACK'); button(230, 230, 300, 45, 'YES - EXIT'); button(230, 385, 300, 45, 'STATISTICS')
 for x, y, names in ((200, 216, ('CLASSIC BLUE', 'JADE CLASSIC', 'CLASSIC LILAC', 'LIGHT JADE', 'DARK JADE')),
                     (385, 216, ('KOI POND', 'RIVER VALLEY', 'STONE GARDEN', 'OLD SHRINE', 'FOX PRIESTESS', 'GOLDEN DRAGON')),
                     (200, 264, ('MUSIC: ON', 'MUSIC: OFF')), (385, 264, ('SOUND: ON', 'SOUND: OFF')),
@@ -60,7 +60,7 @@ for x, y, names in ((200, 216, ('CLASSIC BLUE', 'JADE CLASSIC', 'CLASSIC LILAC',
     for n in names: button(x, y, 175, 40, n)
 for i in range(5): art('preview%d.rgb' % (i+1), 350, 196, 200, 113, 175, 98)
 for i in range(6): art('scene%d.rgb' % (i+1), 266, 196, 406, 113, 133, 98)
-for i, n in enumerate(('EASY', 'MEDIUM', 'HARD')): button(180+i*137, 96, 125, 36, n, 80)
+for i, n in enumerate(('EASY', 'MEDIUM', 'HARD', 'LEVEL 1', 'LEVEL 71', 'LEVEL 141')): button(180+i%3*137, 96, 125, 36, n, 80)
 button(180, 403, 125, 40, 'PREVIOUS', 90); button(454, 403, 125, 40, 'NEXT', 90)
 
 entries = [('title', 640, 512, pens(scale('title.rgb', 1024, 768, 640, 512), 0, 0, 'aga0.pal').tobytes())]
