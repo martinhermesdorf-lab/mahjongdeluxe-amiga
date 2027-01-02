@@ -34,7 +34,8 @@
 - [x] V1.2: 200 new levels in clearly different shapes; beta approved by the project owner.
 - [x] V1.2: GitHub and itch.io release.
 - [ ] V1.2: Aminet release.
-- [ ] V1.3 beta: sharper tiles, true 4:3 pictures; test on real hardware.
+- [x] V1.3: sharper tiles, true 4:3 pictures, buttons in the header; second beta tested by the project owner with PiStorm, on a 68030 with AGA and in FS-UAE.
+- [ ] V1.3: GitHub, itch.io and Aminet release.
 - [ ] After V1.3: deal the tiles anew, and always solvable, at each start of a level; a continued game keeps its board.
 - [ ] After V1.3: statistics (games played and solved, times, winning streak); idea of a player.
 - [ ] After V1.3: difficulty only in timed mode; relax mode shows one plain list of 200 levels; idea of a player.

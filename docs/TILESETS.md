@@ -5,5 +5,5 @@ For a private test, back up assets/tileset1.rgba through tileset3.rgba in an exi
 ## Light Jade and Dark Jade (tileset4 and tileset5, since 1.1 beta)
 Same format, faces and alpha mask. `tools/generate_tiles.py` computes the marbling from seeded noise (needs numpy); every face is cut from a different part of the stone, the colours are in `JADE` and `DARK_JADE`. After a change run `generate_tiles.py`, `tileset_preview.py` and `aga_palettes.py` in this order.
 
-## Format since 1.3 beta
+## Format since 1.3
 `assets/tilesetN.dat` replaces `tilesetN.rgba`: 256 RGB colours (768 bytes), then the 34 faces with 96x120 colour numbers each, one byte per pixel, 0 is transparent; 392448 bytes. All faces and sets have the same outline. The game averages the pictures down to the size on the screen and sharpens them a little (`Faces()` in `src/main.c`). `unpack()` in `tools/generate_tiles.py` reads the files. The AGA palettes were not computed again, the colours of the sets are the same.

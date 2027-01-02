@@ -3,9 +3,14 @@
 Native Mahjong Solitaire for classic Amiga computers.
 
 ## English
-**Download:** [GitHub (V1.2)](https://github.com/martinhermesdorf-lab/mahjongdeluxe-amiga/releases/latest) · [itch.io (V1.2)](https://ghost-cologne.itch.io/mahjong-deluxe) · [Aminet (V1.1, V1.2 will follow)](https://aminet.net/package/game/think/MahjongDeluxe1.1)
+**Download:** [GitHub](https://github.com/martinhermesdorf-lab/mahjongdeluxe-amiga/releases/latest) · [itch.io](https://ghost-cologne.itch.io/mahjong-deluxe) · [Aminet (V1.1, V1.3 will follow)](https://aminet.net/package/game/think/MahjongDeluxe1.1)
 
-Current version: **V1.2 GCC** (1 January 2027). Target: AmigaOS 3.x, 68030, RTG/Picasso96 (or AGA as a fallback), 16 MB Fast RAM, 1 MB Chip RAM. C and 68k assembly, built with GCC only ([build instructions](docs/BUILD-GCC.md)). 200 layouts (70 easy, 70 medium, 60 hard), five tile sets, tile shadows, graphical menus, Relax and Timed modes, hints, undo, shuffle notification, level completion, persistent progress, resume of an unfinished game, level selection with previews, English and German texts, selectable fullscreen screen mode, tile set preview, six selectable backgrounds, music and sound effects. V1.1 was tested on real Amigas: with PiStorm and with a 68030, 16 MB and AGA. V1.2 was tested in emulation, its beta also by the project owner.
+Current version: **V1.3 GCC** (2 January 2027). Target: AmigaOS 3.x, 68030, RTG/Picasso96 (or AGA as a fallback), 16 MB Fast RAM, 1 MB Chip RAM. C and 68k assembly, built with GCC only ([build instructions](docs/BUILD-GCC.md)). 200 layouts (70 easy, 70 medium, 60 hard), five tile sets, tile shadows, graphical menus, Relax and Timed modes, hints, undo, shuffle notification, level completion, persistent progress, resume of an unfinished game, level selection with previews, English and German texts, selectable fullscreen screen mode, tile set preview, six selectable backgrounds, music and sound effects. The beta of V1.3 was tested on real Amigas, with PiStorm and with a 68030 and AGA, and in FS-UAE.
+
+### Changes in V1.3
+- Sharper tiles with larger, clearer symbols. They are stored in twice the resolution and reduced to exactly the size on the screen.
+- Backgrounds in true 4:3 (768 x 576). The game fills the whole screen on 4:3 screens and on AGA; wider screens keep margins at the sides.
+- The buttons are in the header. The bar at the bottom is gone, which leaves more room for the board.
 
 ### Changes in V1.2
 - 200 levels instead of 201. All but level 1, the turtle, are new: geometric shapes, patterns, animals, buildings and objects in clearly different outlines.
@@ -16,9 +21,14 @@ Current version: **V1.2 GCC** (1 January 2027). Target: AmigaOS 3.x, 68030, RTG/
 Without a usable graphics card the game opens an AGA screen of 640 x 512 in 256 colours by itself. Ctrl+A switches between graphics card and AGA screen; the argument or tool type `AGA` forces the AGA screen. `tools/aga_palettes.py` computes its palettes, `tools/aga_pack.py` its ready made title and menu pictures; run both again after changing the pictures.
 
 ## Deutsch
-**Download:** [GitHub (V1.2)](https://github.com/martinhermesdorf-lab/mahjongdeluxe-amiga/releases/latest) · [itch.io (V1.2)](https://ghost-cologne.itch.io/mahjong-deluxe) · [Aminet (V1.1, V1.2 folgt)](https://aminet.net/package/game/think/MahjongDeluxe1.1)
+**Download:** [GitHub](https://github.com/martinhermesdorf-lab/mahjongdeluxe-amiga/releases/latest) · [itch.io](https://ghost-cologne.itch.io/mahjong-deluxe) · [Aminet (V1.1, V1.3 folgt)](https://aminet.net/package/game/think/MahjongDeluxe1.1)
 
-Aktuelle Version: **V1.2 GCC** (1. Januar 2027) mit 200 Leveln (70 leicht, 70 mittel, 60 schwer), deutschen und englischen Menüs, Level-Auswahl mit Vorschau, Fortsetzen angefangener Spiele, fünf Steinsets, Schatten der Steine, sechs wählbaren Hintergründen, Musik und Soundeffekten. Ohne nutzbare Grafikkarte wechselt das Spiel von selbst auf einen AGA-Bildschirm mit 640 x 512 in 256 Farben; Strg+A schaltet von Hand um. Gebaut ausschließlich mit GCC. Die V1.1 wurde auf echten Amigas getestet: mit PiStorm und mit 68030, 16 MB und AGA. Die V1.2 wurde im Emulator getestet, ihre Beta auch vom Projektinhaber.
+Aktuelle Version: **V1.3 GCC** (2. Januar 2027) mit 200 Leveln (70 leicht, 70 mittel, 60 schwer), deutschen und englischen Menüs, Level-Auswahl mit Vorschau, Fortsetzen angefangener Spiele, fünf Steinsets, Schatten der Steine, sechs wählbaren Hintergründen, Musik und Soundeffekten. Ohne nutzbare Grafikkarte wechselt das Spiel von selbst auf einen AGA-Bildschirm mit 640 x 512 in 256 Farben; Strg+A schaltet von Hand um. Gebaut ausschließlich mit GCC. Die Beta der V1.3 wurde auf echten Amigas getestet, mit PiStorm und mit 68030 und AGA, und in FS-UAE.
+
+### Neu in V1.3
+- Schärfere Steine mit größeren, klareren Symbolen. Sie werden in doppelter Auflösung gespeichert und genau auf die Bildschirmgröße verkleinert.
+- Hintergründe in echtem 4:3 (768 x 576). Auf 4:3-Bildschirmen und auf AGA füllt das Spiel den ganzen Bildschirm, auf breiteren bleiben Ränder an den Seiten.
+- Die Knöpfe stehen im Kopf. Die untere Leiste ist weggefallen, das Spielfeld hat mehr Platz.
 
 ### Neu in V1.2
 - 200 statt 201 Level. Bis auf Level 1, die Schildkröte, sind alle neu: geometrische Formen, Muster, Tiere, Gebäude und Gegenstände mit deutlich verschiedenen Umrissen.

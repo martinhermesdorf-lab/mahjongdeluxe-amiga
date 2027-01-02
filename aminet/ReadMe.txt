@@ -1,4 +1,4 @@
-Mahjong Deluxe 1.3 beta
+Mahjong Deluxe 1.3
 =======================
 
 Requirements
@@ -42,7 +42,7 @@ If something goes wrong
   To start from scratch, delete MahjongDeluxe12.save, MahjongDeluxe12.bak
   and MahjongDeluxe.game.
 
-Changes in 1.3 beta
+Changes in 1.3
   - Sharper tiles with larger, clearer symbols. They are stored in twice the
     resolution and reduced to exactly the size on the screen.
   - Backgrounds in true 4:3: the game fills the whole screen on 4:3 screens

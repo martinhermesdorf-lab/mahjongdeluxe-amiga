@@ -1,4 +1,4 @@
-Mahjong Deluxe 1.3 beta
+Mahjong Deluxe 1.3
 =======================
 
 Voraussetzungen
@@ -45,7 +45,7 @@ Wenn etwas nicht klappt
   Ganz von vorn beginnst du, indem du MahjongDeluxe12.save,
   MahjongDeluxe12.bak und MahjongDeluxe.game löschst.
 
-Neu in 1.3 beta
+Neu in 1.3
   - Schärfere Steine mit größeren, klareren Symbolen. Sie werden in doppelter
     Auflösung gespeichert und genau auf die Bildschirmgröße verkleinert.
   - Hintergründe in echtem 4:3: Auf 4:3-Bildschirmen und auf AGA füllt das
